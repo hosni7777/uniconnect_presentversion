@@ -1,0 +1,11 @@
+.env
+venv/
+__pycache__/
+*.pyc
+/uploads
+# ================================================
+# .gitignore - Git Ignore Rules
+# ================================================
+# Tells Git which files/folders to never push
+# to GitHub to keep secrets safe and repo clean
+# ================================================
