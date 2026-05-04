@@ -1,5 +1,5 @@
 from typing import Annotated
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 from fastapi import UploadFile, File
 import shutil
@@ -266,9 +266,6 @@ def search_students_by_name(
         models.Student.full_name.ilike(f"%{name}%")
     ).offset(skip).limit(limit).all()
 
-    if not students:
-        exceptions.raise_not_found_exception("No students found with that name")
-
     return students
 
 
@@ -286,13 +283,34 @@ def search_companies_by_name(
         models.Company.company_name.ilike(f"%{name}%")
     ).offset(skip).limit(limit).all()
 
-    if not companies:
-        exceptions.raise_not_found_exception("No companies found with that name")
-
     return companies
 
 
 # ---------------- GET COMPANY BY ID ----------------
+@router.get("/{company_id}/opportunities", response_model=list[schemas.OpportunitySlimRead])
+def get_company_opportunities_by_id(
+    company_id: int,
+    db: db_dependency,
+    current_user: current_user_dependency,
+    page: int = Query(1, ge=1),
+    limit: int = Query(10, ge=1, le=50)
+):
+    if current_user.role != "student":
+        exceptions.raise_forbidden_exception("Only students can view company opportunities")
+
+    company = db.query(models.Company).filter(models.Company.id == company_id).first()
+    if not company:
+        exceptions.raise_not_found_exception("Company not found")
+
+    skip = (page - 1) * limit
+    opportunities = db.query(models.Opportunity).filter(
+        models.Opportunity.company_id == company_id,
+        models.Opportunity.is_open.is_(True)
+    ).order_by(models.Opportunity.created_at.desc()).offset(skip).limit(limit).all()
+
+    return opportunities
+
+
 @router.get("/{company_id}", response_model=schemas.CompanyRead)
 def get_company_by_id(
     company_id: int,

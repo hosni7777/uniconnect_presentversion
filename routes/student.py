@@ -124,9 +124,6 @@ def search_students_by_name(
         models.Student.full_name.ilike(f"%{name}%")
     ).offset(skip).limit(limit).all()
 
-    if not students:
-        exceptions.raise_not_found_exception("No students found with that name")
-
     return students
 
 
@@ -143,9 +140,6 @@ def search_companies_by_name(
     companies = db.query(models.Company).filter(
         models.Company.company_name.ilike(f"%{name}%")
     ).offset(skip).limit(limit).all()
-
-    if not companies:
-        exceptions.raise_not_found_exception("No companies found with that name")
 
     return companies
 

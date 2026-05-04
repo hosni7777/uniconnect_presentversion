@@ -110,7 +110,22 @@ def signup(
     )
 
     return {"access_token": access_token, "token_type": "bearer"}
-            #also creates a token for new user immediately
+
+# RESEND VERIFICATION
+@router.post("/resend-verification")
+def resend_verification(
+    current_user: Annotated[User, Depends(auth.get_current_user)],
+    background_tasks: BackgroundTasks
+):
+    """
+    Resend the verification email to the current user.
+    """
+    if current_user.is_verified:
+        return {"msg": "Already verified"}
+    
+    token = create_email_token(current_user.email)
+    background_tasks.add_task(send_verification_email, current_user.email, token)
+    return {"msg": "Verification email resent"}
 
 # REFRESH TOKEN
 @router.post("/refresh", response_model=schemas.Token)
@@ -215,3 +230,22 @@ def read_current_user(current_user: Annotated[User, Depends(auth.get_current_use
     Get current authenticated user's info.
     """
     return current_user
+
+# CHANGE PASSWORD
+@router.post("/change-password")
+async def change_password(
+    current_password: str,
+    new_password: str,
+    db: db_dependency,
+    current_user: Annotated[User, Depends(auth.get_current_user)]
+):
+    """
+    Change password for the currently authenticated user.
+    """
+    if not auth.verify_password(current_password, current_user.password_hash):
+        exceptions.raise_unauthorized_exception("Incorrect current password")
+    
+    current_user.password_hash = auth.get_password_hash(new_password)
+    db.commit()
+    
+    return {"message": "Password changed successfully"}

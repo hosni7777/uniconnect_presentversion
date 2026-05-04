@@ -1,4 +1,5 @@
-from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, func, Boolean
+from datetime import datetime
+from sqlalchemy import Column, Integer, String, Text, DateTime, ForeignKey, func, Boolean
 from sqlalchemy.orm import relationship
 from database import Base
 
@@ -136,9 +137,9 @@ class PlatformOpportunity(Base):
     is_open = Column(Boolean, default=True, nullable=False, index=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), index=True)
     application_url = Column(String, nullable=True)
-
-
-# EXPERIENCE
+    source_company  = Column(String, nullable=True)
+    employment_type = Column(String, nullable=True)
+    is_scraped      = Column(Boolean, default=False)
 class Experience(Base):
     __tablename__ = "experiences"
 
@@ -152,3 +153,138 @@ class Experience(Base):
     is_current = Column(Boolean, default=False, nullable=False)
 
     student = relationship("Student", back_populates="experiences")
+
+
+
+# in models.py
+class ChatMessage(Base):
+    __tablename__ = "chat_messages"
+
+    id         = Column(Integer, primary_key=True, index=True)
+    user_id    = Column(Integer, ForeignKey("users.id"), nullable=False)
+    content    = Column(Text, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+# ── Learning Hub ──────────────────────────────────────────────────────────────
+
+class TopicNode(Base):
+    __tablename__ = "topic_nodes"
+
+    id          = Column(Integer, primary_key=True, index=True)
+    label       = Column(String, nullable=False)
+    level_name  = Column(String, nullable=False)
+    parent_id   = Column(Integer, ForeignKey("topic_nodes.id"), nullable=True, index=True)
+    is_leaf     = Column(Boolean, default=False, nullable=False)
+    # 'choice' = user selects this; 'auto' = system injects it automatically
+    node_type   = Column(String, default="choice", nullable=False)
+    description = Column(Text, nullable=True)
+    difficulty  = Column(String, default="Beginner", nullable=True)
+    icon        = Column(String, nullable=True)
+    created_at  = Column(DateTime, default=datetime.utcnow)
+
+    parent        = relationship("TopicNode", remote_side="TopicNode.id", back_populates="children")
+    children      = relationship("TopicNode", back_populates="parent", cascade="all, delete-orphan")
+    steps         = relationship("RoadmapStep", back_populates="node", cascade="all, delete-orphan")
+    student_paths = relationship("StudentPath", back_populates="node", cascade="all, delete-orphan")
+    resources     = relationship("NodeResource", back_populates="node", cascade="all, delete-orphan")
+    node_progress = relationship("StudentNodeProgress", back_populates="node", cascade="all, delete-orphan")
+
+
+class LearningSkill(Base):
+    __tablename__ = "learning_skills"
+
+    id               = Column(Integer, primary_key=True, index=True)
+    title            = Column(String, nullable=False, unique=True, index=True)
+    difficulty       = Column(String, nullable=False) # Easy, Intermediate, Hard
+    estimated_hours  = Column(Integer, nullable=False)
+    created_at       = Column(DateTime, default=datetime.utcnow)
+
+
+class RoadmapStep(Base):
+    __tablename__ = "roadmap_steps"
+
+    id             = Column(Integer, primary_key=True, index=True)
+    node_id        = Column(Integer, ForeignKey("topic_nodes.id"), nullable=False, index=True)
+    skill_id       = Column(Integer, ForeignKey("learning_skills.id"), nullable=True, index=True)
+    order          = Column(Integer, nullable=False)
+    title          = Column(String, nullable=False)
+    description    = Column(Text, nullable=False)
+    created_at     = Column(DateTime, default=datetime.utcnow)
+    why_it_matters = Column(Text, nullable=True)
+
+
+    node      = relationship("TopicNode", back_populates="steps")
+    skill     = relationship("LearningSkill")
+    resources = relationship("StepResource", back_populates="step", cascade="all, delete-orphan")
+    progress  = relationship("StudentStepProgress", back_populates="step", cascade="all, delete-orphan")
+
+
+
+
+class StepResource(Base):
+    __tablename__ = "step_resources"
+
+    id       = Column(Integer, primary_key=True, index=True)
+    step_id  = Column(Integer, ForeignKey("roadmap_steps.id"), nullable=False, index=True)
+    title    = Column(String, nullable=False)
+    url      = Column(String, nullable=False)
+    type     = Column(String, nullable=False)
+    platform = Column(String, nullable=True)
+
+    step = relationship("RoadmapStep", back_populates="resources")
+
+
+# ── Node-level Resources (main resource system per spec) ──────────────────────
+
+class NodeResource(Base):
+    __tablename__ = "node_resources"
+
+    id            = Column(Integer, primary_key=True, index=True)
+    node_id       = Column(Integer, ForeignKey("topic_nodes.id", ondelete="CASCADE"), nullable=False, index=True)
+    title         = Column(String, nullable=False)
+    url           = Column(String, nullable=False)
+    type          = Column(String, nullable=False)    # video, article, course, documentation
+    platform      = Column(String, nullable=True)
+    difficulty    = Column(String, default="Beginner", nullable=False)  # Beginner, Intermediate, Advanced
+    display_order = Column(Integer, default=0)
+
+    node = relationship("TopicNode", back_populates="resources")
+
+
+class StudentPath(Base):
+    __tablename__ = "student_paths"
+
+    id         = Column(Integer, primary_key=True, index=True)
+    student_id = Column(Integer, ForeignKey("students.id"), nullable=False, index=True)
+    node_id    = Column(Integer, ForeignKey("topic_nodes.id", ondelete="CASCADE"), nullable=False, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    student = relationship("Student")
+    node    = relationship("TopicNode", back_populates="student_paths")
+
+
+
+class StudentStepProgress(Base):
+    __tablename__ = "student_step_progress"
+
+    id           = Column(Integer, primary_key=True, index=True)
+    student_id   = Column(Integer, ForeignKey("students.id"), nullable=False, index=True)
+    step_id      = Column(Integer, ForeignKey("roadmap_steps.id", ondelete="CASCADE"), nullable=False, index=True)
+    is_completed = Column(Boolean, default=False, nullable=False)
+    completed_at = Column(DateTime, nullable=True)
+
+    step = relationship("RoadmapStep", back_populates="progress")
+
+
+class StudentNodeProgress(Base):
+    """Tracks whether a student has 'completed' a given node in their roadmap."""
+    __tablename__ = "student_node_progress"
+
+    id           = Column(Integer, primary_key=True, index=True)
+    student_id   = Column(Integer, ForeignKey("students.id"), nullable=False, index=True)
+    node_id      = Column(Integer, ForeignKey("topic_nodes.id", ondelete="CASCADE"), nullable=False, index=True)
+    is_completed = Column(Boolean, default=False, nullable=False)
+    completed_at = Column(DateTime, nullable=True)
+
+    node = relationship("TopicNode", back_populates="node_progress")

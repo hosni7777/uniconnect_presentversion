@@ -1,15 +1,24 @@
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 from database import engine
-from models import Base, User, Student, Company, Opportunity, Application, CV, Skill,Experience
+from models import Base, User, Student, Company, Opportunity, Application, CV, Skill, Experience, TopicNode, RoadmapStep, StepResource, StudentPath, StudentStepProgress
 from routes import auth, student, company, applications, opportunities, cv, skills, chat,admin,experience
-
 from scalar_fastapi import get_scalar_api_reference
 from sqladmin import Admin, ModelView
 from sqladmin.authentication import AuthenticationBackend
 from starlette.requests import Request
 from dotenv import load_dotenv
 import os
+from scraper.scraper_scheduler import start_scheduler
+# from fastapi.staticfiles import StaticFiles
+from fastapi.middleware.cors import CORSMiddleware
+
+from slowapi import Limiter, _rate_limit_exceeded_handler
+from slowapi.util import get_remote_address
+from slowapi.errors import RateLimitExceeded
+from slowapi.middleware import SlowAPIMiddleware
+from routes import learning
+
 
 load_dotenv()
 
@@ -20,6 +29,26 @@ app = FastAPI(
     description="A platform connecting students with companies",
     version="1.0.0"
 )
+
+# app.mount("/app", StaticFiles(directory="frontend", html=True), name="frontend")
+# Note: React frontend is served separately by Vite on port 5173 during development.
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],  # tighten this in production
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+@app.on_event("startup")
+async def startup_event():
+    start_scheduler()
+
+
+limiter = Limiter(key_func=get_remote_address)
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+app.add_middleware(SlowAPIMiddleware)
 
 # ---------------- STATIC FILES ----------------
 app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
@@ -35,7 +64,7 @@ app.include_router(skills.router)
 app.include_router(chat.router)
 app.include_router(admin.router)
 app.include_router(experience.router)
-
+app.include_router(learning.router)
 
 
 # ---------------- ADMIN AUTHENTICATION ----------------
@@ -61,7 +90,7 @@ class AdminAuth(AuthenticationBackend):
 
 # ---------------- ADMIN PANEL ----------------
 authentication_backend = AdminAuth(secret_key=os.getenv("ADMIN_SECRET_KEY"))
-admin = Admin(app, engine, authentication_backend=authentication_backend)
+admin = Admin(app, engine, authentication_backend=authentication_backend, base_url="/sqladmin")
 
 
 class UserAdmin(ModelView, model=User):

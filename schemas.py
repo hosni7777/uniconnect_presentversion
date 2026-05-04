@@ -179,6 +179,7 @@ class ApplicationRead(BaseModel):
     status: Optional[str] = "pending"
     cover_letter: Optional[str] = None
     applied_at: datetime
+    opportunity: Optional[OpportunityRead] = None
 
     model_config = ConfigDict(from_attributes=True)
 # ----------------- AUTH (tokens)
@@ -258,3 +259,89 @@ class ApplicationDetailRead(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
+# ── Learning Hub ──────────────────────────────────────────────────────────────
+
+class TopicNodeCreate(BaseModel):
+    label:       str
+    level_name:  str
+    parent_id:   int | None = None
+    is_leaf:     bool = False
+    node_type:   str = "choice"    # 'choice' | 'auto'
+    description: str | None = None
+    difficulty:  str | None = "Beginner"
+    icon:        str | None = None
+
+class TopicNodeUpdate(BaseModel):
+    label:       str | None = None
+    level_name:  str | None = None
+    is_leaf:     bool | None = None
+    node_type:   str | None = None
+    description: str | None = None
+    difficulty:  str | None = None
+    icon:        str | None = None
+
+class LearningSkillCreate(BaseModel):
+    title:           str
+    difficulty:      str
+    estimated_hours: int
+
+class LearningSkillRead(BaseModel):
+    id:              int
+    title:           str
+    difficulty:      str
+    estimated_hours: int
+    
+    model_config = ConfigDict(from_attributes=True)
+
+class RoadmapStepCreate(BaseModel):
+    node_id:        int
+    skill_id:       int | None = None
+    order:          int
+    title:          str
+    description:    str
+    why_it_matters: str | None = None
+
+class RoadmapStepUpdate(BaseModel):
+    skill_id:       int | None = None
+    order:          int | None = None
+    title:          str | None = None
+    description:    str | None = None
+    why_it_matters: str | None = None
+
+class StepResourceCreate(BaseModel):
+    step_id:  int
+    title:    str
+    url:      str
+    type:     str
+    platform: str | None = None
+
+class ProgressCreate(BaseModel):
+    step_id: int
+    node_id: int
+
+# ── Node Resources (new system) ───────────────────────────────────────────────
+
+class NodeResourceCreate(BaseModel):
+    node_id:       int
+    title:         str
+    url:           str
+    type:          str        # video, article, course, documentation
+    platform:      str | None = None
+    difficulty:    str = "Beginner"   # Beginner, Intermediate, Advanced
+    display_order: int = 0
+
+class NodeResourceRead(BaseModel):
+    id:            int
+    node_id:       int
+    title:         str
+    url:           str
+    type:          str
+    platform:      str | None = None
+    difficulty:    str
+    display_order: int
+
+    model_config = ConfigDict(from_attributes=True)
+
+class NodeProgressCreate(BaseModel):
+    node_id: int
+    is_completed: bool = True
