@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import DashboardLayout from '../components/DashboardLayout';
 import { IconHome, IconUser, IconBriefcase, IconSearch, IconFileText, IconCheck, IconX, IconAlertCircle, IconFilter } from '../components/Icons';
 import * as api from '../api/studentApi';
@@ -7,52 +8,89 @@ import LearningHubView from '../components/LearningHubView';
 import { IconBook } from '../components/Icons';
 
 export default function StudentDashboard() {
-  const [activeTab, setActiveTab] = useState('feed');
+  const [activeTab,      setActiveTab]      = useState('feed');
+  const [profileChecked, setProfileChecked] = useState(false);
+  const [hasProfile,     setHasProfile]     = useState(true);
+
+  useEffect(() => {
+    api.getStudentProfile()
+      .then(() => { setHasProfile(true);  setProfileChecked(true); })
+      .catch(e => {
+        setHasProfile(e.response?.status !== 404);
+        setProfileChecked(true);
+        if (e.response?.status === 404) setActiveTab('profile');
+      });
+  }, []);
 
   const navItems = [
-    { id: 'feed', label: 'Opportunities Feed', icon: IconHome },
-    { id: 'applications', label: 'My Applications', icon: IconFileText },
-    { id: 'learning', label: 'Learning Hub', icon: IconBook },
-    { id: 'profile', label: 'My Profile', icon: IconUser },
-    { id: 'search', label: 'Search Platform', icon: IconSearch }
+    { id: 'feed',         label: 'Opportunities Feed', icon: IconHome },
+    { id: 'applications', label: 'My Applications',    icon: IconFileText },
+    { id: 'learning',     label: 'Learning Hub',       icon: IconBook },
+    { id: 'profile',      label: 'My Profile',         icon: IconUser },
+    { id: 'search',       label: 'Search Platform',    icon: IconSearch }
   ];
 
+  const handleTabChange = (tab) => {
+    if (!hasProfile && tab !== 'profile') {
+      alert('Please complete your profile before accessing other features.');
+      return;
+    }
+    setActiveTab(tab);
+  };
+
+  if (!profileChecked) return (
+    <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#f8fafc' }}>
+      <div style={{ width: '40px', height: '40px', border: '4px solid #e2e8f0', borderTopColor: '#2563eb', borderRadius: '50%', animation: 'spin 0.8s linear infinite' }} />
+    </div>
+  );
+
   return (
-    <DashboardLayout navItems={navItems} activeTab={activeTab} onTabChange={setActiveTab}>
-      {activeTab === 'feed' && <FeedView />}
+    <DashboardLayout navItems={navItems} activeTab={activeTab} onTabChange={handleTabChange}>
+      {!hasProfile && activeTab !== 'profile' && (
+        <div style={{ background: '#fef9c3', border: '1px solid #fde68a', borderRadius: '10px', padding: '14px 20px', marginBottom: '20px', color: '#92400e', fontWeight: 600, fontSize: '14px' }}>
+          ⚠️ Please complete your profile to access all features.
+        </div>
+      )}
+      {activeTab === 'feed'         && <FeedView />}
       {activeTab === 'applications' && <ApplicationsView />}
-      {activeTab === 'learning' && <LearningHubView />}
-      {activeTab === 'profile' && <ProfileView />}
-      {activeTab === 'search' && <SearchView />}
+      {activeTab === 'learning'     && <LearningHubView />}
+      {activeTab === 'profile'      && <ProfileView onProfileSaved={() => setHasProfile(true)} />}
+      {activeTab === 'search'       && <SearchView />}
     </DashboardLayout>
   );
 }
 
 // ── FEED VIEW ──────────────────────────────────────────────────
 function FeedView() {
+  const navigate = useNavigate();
   const [opps, setOpps] = useState([]);
   const [loading, setLoading] = useState(true);
   const [filterForm, setFilterForm] = useState({ keyword: '', company_name: '', type: '', field: '', min_salary: '', max_salary: '' });
   const [appliedFilters, setAppliedFilters] = useState({ keyword: '', company_name: '', type: '', field: '', min_salary: '', max_salary: '' });
   const [showFilters, setShowFilters] = useState(false);
-  const [viewingOpp, setViewingOpp] = useState(null); // opportunity details modal
-  const [applyingTo, setApplyingTo] = useState(null); // application form modal
+  const [viewingOpp, setViewingOpp] = useState(null);
+  const [applyingTo, setApplyingTo] = useState(null);
   const [coverLetter, setCoverLetter] = useState('');
+  const [applyResult, setApplyResult] = useState(null); // { type: 'success'|'already'|'error', text }
+  const [applySubmitting, setApplySubmitting] = useState(false);
   const [message, setMessage] = useState('');
   const [stats, setStats] = useState({ total: 0, jobs: 0, internships: 0, newThisWeek: 0 });
+  const [page, setPage] = useState(1);
+  const [hasMore, setHasMore] = useState(false);
+  const LIMIT = 10;
 
-  useEffect(() => { loadFeed(); }, []);
+  useEffect(() => { loadFeed(appliedFilters, 1); }, []);
 
-  const loadFeed = async (params = appliedFilters) => {
+  const loadFeed = async (params = appliedFilters, p = page) => {
     setLoading(true);
     const activeFilters = Object.fromEntries(Object.entries(params).filter(([_, v]) => v !== ''));
     try {
-      const res = await api.getFeed(activeFilters);
+      const res = await api.getFeed({ ...activeFilters, page: p, limit: LIMIT });
       const data = res.data;
       const oneWeekAgo = new Date();
       oneWeekAgo.setDate(oneWeekAgo.getDate() - 7);
-
       setOpps(data);
+      setHasMore(data.length === LIMIT);
       setStats({
         total: data.length,
         jobs: data.filter(o => o.type === 'job').length,
@@ -67,51 +105,80 @@ function FeedView() {
     if (e) e.preventDefault();
     setAppliedFilters(filterForm);
     setShowFilters(false);
-    loadFeed(filterForm);
+    setPage(1);
+    loadFeed(filterForm, 1);
   };
 
   const clearFilters = () => {
     const reset = { keyword: '', company_name: '', type: '', field: '', min_salary: '', max_salary: '' };
     setFilterForm(reset);
     setAppliedFilters(reset);
-    loadFeed(reset);
+    setPage(1);
+    loadFeed(reset, 1);
+  };
+
+  const goToPage = (p) => {
+    setPage(p);
+    loadFeed(appliedFilters, p);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const activeFilterTags = Object.entries(appliedFilters).filter(([k, v]) => v !== '' && k !== 'keyword');
 
   const handleApply = async () => {
     if (!applyingTo) return;
-    
-    let newTab = null;
-    if (applyingTo.application_url) {
-      newTab = window.open('about:blank', '_blank');
+    setApplySubmitting(true);
+
+    // Platform/admin opportunities live in a separate table — our apply API can't track them.
+    // Just redirect to external URL or show a contact message.
+    if (applyingTo.source === 'platform') {
+      if (applyingTo.application_url) {
+        window.open(applyingTo.application_url, '_blank');
+        setApplyResult({ type: 'success', text: "You've been redirected to the company's application page!" });
+      } else {
+        setApplyResult({ type: 'error', text: 'This opportunity requires applying directly with the company. Please contact them via their website or email.' });
+      }
+      setApplySubmitting(false);
+      return;
     }
 
+    // For external-URL company opportunities: open URL and track silently
+    if (applyingTo.application_url) {
+      window.open(applyingTo.application_url, '_blank');
+      api.applyToOpportunity({ opportunity_id: applyingTo.id, cover_letter: coverLetter }).catch(() => {});
+      setApplyResult({ type: 'success', text: "You've been redirected to the company's application page!" });
+      setApplySubmitting(false);
+      return;
+    }
+
+    // Internal company application
     try {
       const res = await api.applyToOpportunity({ opportunity_id: applyingTo.id, cover_letter: coverLetter });
-      setMessage({ type: 'success', text: res.data.message || 'Applied successfully!' });
-      
-      if (newTab && applyingTo.application_url) {
-        newTab.location.href = applyingTo.application_url;
-      }
-      setApplyingTo(null); setCoverLetter('');
+      setApplyResult({ type: 'success', text: res.data.message || 'Application submitted successfully!' });
     } catch (e) {
-      if (newTab) newTab.close();
-      
-      if (applyingTo.source === 'platform' && applyingTo.application_url) {
-        window.open(applyingTo.application_url, '_blank');
-        setMessage({ type: 'success', text: 'Redirected to external platform!' });
-        setApplyingTo(null); setCoverLetter('');
+      const detail = e.response?.data?.detail || '';
+      const isAlready = e.response?.status === 409 || detail.toLowerCase().includes('already applied');
+      if (isAlready) {
+        setApplyResult({ type: 'already', text: 'You have already applied to this opportunity.' });
       } else {
-        setMessage({ type: 'error', text: e.response?.data?.detail || 'Failed to apply' });
+        setApplyResult({ type: 'error', text: detail || 'Failed to submit application. Please try again.' });
       }
+    } finally {
+      setApplySubmitting(false);
     }
-    setTimeout(() => setMessage(''), 4000);
+  };
+
+  const closeApplyModal = () => {
+    setApplyingTo(null);
+    setCoverLetter('');
+    setApplyResult(null);
   };
 
   const startApplication = (opp) => {
     setViewingOpp(null);
     setApplyingTo(opp);
+    setApplyResult(null);
+    setCoverLetter('');
   };
 
   return (
@@ -246,13 +313,28 @@ function FeedView() {
             <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
               {opps.map(opp => (
                 <div key={opp.id + opp.source} className="feed-card" style={{ display: 'flex', alignItems: 'center', padding: '16px 24px', gap: '20px' }} onClick={() => setViewingOpp(opp)}>
-                  <div className="feed-card-logo" style={{ width: '56px', height: '56px' }}>{(opp.company_name || 'C').charAt(0).toUpperCase()}</div>
+                  <div className="feed-card-logo" style={{ width: '56px', height: '56px', overflow: 'hidden', padding: opp.source === 'company' && opp.company_logo ? 0 : undefined }}>
+                    {opp.source === 'company' && opp.company_logo
+                      ? <img src={opp.company_logo} alt={opp.company_name} style={{ width: '100%', height: '100%', objectFit: 'contain', borderRadius: 'inherit' }} />
+                      : (opp.company_name || 'C').charAt(0).toUpperCase()
+                    }
+                  </div>
                   <div className="feed-card-body" style={{ flex: 1 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '4px' }}>
                       <h4 style={{ fontSize: '16px', fontWeight: '700', color: 'var(--gray-900)', margin: 0 }}>{opp.title}</h4>
                       {opp.min_salary > 0 && <span style={{ fontSize: '14px', fontWeight: '600', color: 'var(--success)' }}>${opp.min_salary.toLocaleString()} / mo</span>}
                     </div>
-                    <div style={{ fontSize: '14px', color: 'var(--gray-500)', fontWeight: '500', marginBottom: '8px' }}>{opp.company_name}</div>
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (opp.source === 'company' && opp.company_id) {
+                          navigate(`/company/${opp.company_id}`);
+                        }
+                      }}
+                      style={{ fontSize: '14px', color: opp.source === 'company' && opp.company_id ? '#2563eb' : 'var(--gray-500)', fontWeight: '500', marginBottom: '8px', background: 'none', border: 'none', padding: 0, cursor: opp.source === 'company' && opp.company_id ? 'pointer' : 'default', textDecoration: opp.source === 'company' && opp.company_id ? 'underline' : 'none' }}
+                    >
+                      {opp.company_name}
+                    </button>
                     <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
                       <span className={`badge ${opp.type === 'job' ? 'badge-blue' : 'badge-purple'}`}>{opp.type}</span>
                       <span className="badge badge-gray">{opp.field}</span>
@@ -267,6 +349,12 @@ function FeedView() {
                   </div>
                 </div>
               ))}
+              {/* Pagination */}
+              <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '8px', paddingTop: '16px' }}>
+                <button onClick={() => goToPage(page - 1)} disabled={page === 1} className="btn-ghost" style={{ padding: '8px 16px', margin: 0, fontSize: '13px', opacity: page === 1 ? 0.4 : 1 }}>← Prev</button>
+                <span style={{ fontSize: '14px', fontWeight: '600', color: 'var(--gray-600)', padding: '0 12px' }}>Page {page}</span>
+                <button onClick={() => goToPage(page + 1)} disabled={!hasMore} className="btn-ghost" style={{ padding: '8px 16px', margin: 0, fontSize: '13px', opacity: !hasMore ? 0.4 : 1 }}>Next →</button>
+              </div>
             </div>
           )}
         </div>
@@ -280,7 +368,17 @@ function FeedView() {
                 <div className="feed-card-logo" style={{width:'64px', height:'64px', fontSize:'24px'}}>{(viewingOpp.company_name || 'C').charAt(0).toUpperCase()}</div>
                 <div>
                   <h3 className="modal-title" style={{marginBottom:'4px'}}>{viewingOpp.title}</h3>
-                  <div style={{fontSize:'16px', color:'var(--blue-600)', fontWeight:'600'}}>{viewingOpp.company_name}</div>
+                  <button
+                    onClick={() => {
+                      if (viewingOpp.source === 'company' && viewingOpp.company_id) {
+                        navigate(`/company/${viewingOpp.company_id}`);
+                        setViewingOpp(null);
+                      }
+                    }}
+                    style={{fontSize:'16px', color:'var(--blue-600)', fontWeight:'600', background: 'none', border: 'none', padding: 0, cursor: viewingOpp.source === 'company' && viewingOpp.company_id ? 'pointer' : 'default', textDecoration: viewingOpp.source === 'company' && viewingOpp.company_id ? 'underline' : 'none'}}
+                  >
+                    {viewingOpp.company_name}
+                  </button>
                 </div>
               </div>
               <button className="modal-close" onClick={() => setViewingOpp(null)}><IconX /></button>
@@ -307,42 +405,96 @@ function FeedView() {
       )}
 
       {applyingTo && (
-        <div className="modal-overlay" onClick={() => setApplyingTo(null)}>
+        <div className="modal-overlay" onClick={closeApplyModal}>
           <div className="modal" onClick={e => e.stopPropagation()}>
             <div className="modal-header">
               <h3 className="modal-title">Apply to {applyingTo.company_name}</h3>
-              <button className="modal-close" onClick={() => setApplyingTo(null)}><IconX /></button>
-            </div>
-            
-            <div className="apply-steps">
-              <div className="apply-step done">1. Review Profile</div>
-              <div className="apply-step active">2. Application Details</div>
+              <button className="modal-close" onClick={closeApplyModal}><IconX /></button>
             </div>
 
-            <div style={{background:'var(--blue-50)', border:'1px solid var(--blue-100)', padding:'16px', borderRadius:'12px', marginBottom:'24px'}}>
-              <h4 style={{fontSize:'14px', color:'var(--blue-800)', marginBottom:'4px'}}>Applying for:</h4>
-              <p style={{fontSize:'16px', fontWeight:'700', color:'var(--blue-900)'}}>{applyingTo.title}</p>
-            </div>
-
-            {applyingTo.application_url ? (
-              <div style={{textAlign:'center', padding:'20px 0'}}>
-                <IconAlertCircle size={48} style={{color:'var(--blue-400)', margin:'0 auto 16px', display:'block'}} />
-                <h4 style={{fontSize:'18px', marginBottom:'8px'}}>External Application</h4>
-                <p style={{color:'var(--gray-600)', marginBottom:'24px'}}>This opportunity requires applying directly on the company's website. We will redirect you there.</p>
+            {/* ── Result screen (shown after submit) ── */}
+            {applyResult ? (
+              <div style={{textAlign:'center', padding:'32px 16px'}}>
+                {applyResult.type === 'success' && (
+                  <>
+                    <div style={{width:'64px', height:'64px', borderRadius:'50%', background:'#d1fae5', display:'flex', alignItems:'center', justifyContent:'center', margin:'0 auto 20px'}}>
+                      <IconCheck size={32} style={{color:'#16a34a'}} />
+                    </div>
+                    <h4 style={{fontSize:'20px', fontWeight:'700', color:'#15803d', marginBottom:'8px'}}>Application Sent!</h4>
+                    <p style={{color:'var(--gray-600)', marginBottom:'28px', lineHeight:'1.6'}}>{applyResult.text}</p>
+                  </>
+                )}
+                {applyResult.type === 'already' && (
+                  <>
+                    <div style={{width:'64px', height:'64px', borderRadius:'50%', background:'#fef9c3', display:'flex', alignItems:'center', justifyContent:'center', margin:'0 auto 20px'}}>
+                      <IconAlertCircle size={32} style={{color:'#ca8a04'}} />
+                    </div>
+                    <h4 style={{fontSize:'20px', fontWeight:'700', color:'#92400e', marginBottom:'8px'}}>Already Applied</h4>
+                    <p style={{color:'var(--gray-600)', marginBottom:'28px', lineHeight:'1.6'}}>{applyResult.text}</p>
+                  </>
+                )}
+                {applyResult.type === 'error' && (
+                  <>
+                    <div style={{width:'64px', height:'64px', borderRadius:'50%', background:'#fee2e2', display:'flex', alignItems:'center', justifyContent:'center', margin:'0 auto 20px'}}>
+                      <IconAlertCircle size={32} style={{color:'#dc2626'}} />
+                    </div>
+                    <h4 style={{fontSize:'20px', fontWeight:'700', color:'#dc2626', marginBottom:'8px'}}>Something went wrong</h4>
+                    <p style={{color:'var(--gray-600)', marginBottom:'28px', lineHeight:'1.6'}}>{applyResult.text}</p>
+                  </>
+                )}
+                <div style={{display:'flex', gap:'12px', justifyContent:'center'}}>
+                  {applyResult.type === 'error' && (
+                    <button className="btn-ghost" style={{width:'auto', padding:'10px 24px'}} onClick={() => setApplyResult(null)}>
+                      Try Again
+                    </button>
+                  )}
+                  <button className="btn-primary" style={{width:'auto', margin:0, padding:'10px 32px'}} onClick={closeApplyModal}>
+                    Close
+                  </button>
+                </div>
               </div>
             ) : (
-              <div className="form-group">
-                <label className="form-label-sm">Cover Letter (Optional but recommended)</label>
-                <textarea className="textarea" style={{minHeight:'150px'}} value={coverLetter} onChange={e => setCoverLetter(e.target.value)} placeholder="Introduce yourself and explain why you're a great fit for this role..." />
-              </div>
+              /* ── Application form ── */
+              <>
+                <div className="apply-steps">
+                  <div className="apply-step done">1. Review Profile</div>
+                  <div className="apply-step active">2. Application Details</div>
+                </div>
+
+                <div style={{background:'var(--blue-50)', border:'1px solid var(--blue-100)', padding:'16px', borderRadius:'12px', marginBottom:'24px'}}>
+                  <h4 style={{fontSize:'14px', color:'var(--blue-800)', marginBottom:'4px'}}>Applying for:</h4>
+                  <p style={{fontSize:'16px', fontWeight:'700', color:'var(--blue-900)'}}>{applyingTo.title}</p>
+                </div>
+
+                {(applyingTo.source === 'platform' || applyingTo.application_url) ? (
+                  <div style={{textAlign:'center', padding:'20px 0'}}>
+                    <IconAlertCircle size={48} style={{color:'var(--blue-400)', margin:'0 auto 16px', display:'block'}} />
+                    <h4 style={{fontSize:'18px', marginBottom:'8px'}}>
+                      {applyingTo.source === 'platform' && !applyingTo.application_url
+                        ? 'Apply Directly'
+                        : 'External Application'}
+                    </h4>
+                    <p style={{color:'var(--gray-600)', marginBottom:'24px'}}>
+                      {applyingTo.source === 'platform' && !applyingTo.application_url
+                        ? 'This is a platform listing. Please contact the company directly via their website or email.'
+                        : "This opportunity requires applying directly on the company's website. Click below to be redirected."}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="form-group">
+                    <label className="form-label-sm">Cover Letter (Optional but recommended)</label>
+                    <textarea className="textarea" style={{minHeight:'150px'}} value={coverLetter} onChange={e => setCoverLetter(e.target.value)} placeholder="Introduce yourself and explain why you're a great fit for this role..." />
+                  </div>
+                )}
+
+                <div style={{display:'flex', gap:'12px'}}>
+                  <button className="btn-ghost" style={{flex:1}} onClick={closeApplyModal}>Cancel</button>
+                  <button className="btn-primary" style={{flex:2, margin:0}} onClick={handleApply} disabled={applySubmitting}>
+                    {applySubmitting ? 'Submitting…' : (applyingTo.source === 'platform' || applyingTo.application_url) ? 'Continue to Website' : 'Submit Application'}
+                  </button>
+                </div>
+              </>
             )}
-            
-            <div style={{display:'flex', gap:'12px'}}>
-              <button className="btn-ghost" style={{flex:1}} onClick={() => setApplyingTo(null)}>Cancel</button>
-              <button className="btn-primary" style={{flex:2, margin:0}} onClick={handleApply}>
-                {applyingTo.application_url ? 'Continue to Website' : 'Submit Application'}
-              </button>
-            </div>
           </div>
         </div>
       )}
@@ -352,17 +504,23 @@ function FeedView() {
 
 // ── APPLICATIONS VIEW ──────────────────────────────────────────
 function ApplicationsView() {
+  const navigate = useNavigate();
   const [apps, setApps] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
   const [viewingApp, setViewingApp] = useState(null);
 
   useEffect(() => { loadApps(); }, []);
 
   const loadApps = async () => {
+    setLoadError(null);
     try {
       const res = await api.getMyApplications();
       setApps(res.data);
-    } catch(e) { console.error(e); }
+    } catch(e) {
+      console.error(e);
+      setLoadError(e.response?.data?.detail || e.message || 'Failed to load applications.');
+    }
     finally { setLoading(false); }
   };
 
@@ -376,6 +534,13 @@ function ApplicationsView() {
     <div>
       {loading ? (
         <div className="loading-wrap"><div className="loading-dots"><span/><span/><span/></div></div>
+      ) : loadError ? (
+        <div className="card" style={{textAlign:'center', padding:'48px 32px'}}>
+          <IconAlertCircle size={40} style={{color:'var(--error)', marginBottom:'16px'}} />
+          <h3 style={{color:'var(--error)', marginBottom:'8px'}}>Could not load applications</h3>
+          <p style={{color:'var(--gray-500)', marginBottom:'24px'}}>{loadError}</p>
+          <button className="btn-primary" style={{width:'auto', margin:'0 auto', padding:'10px 32px'}} onClick={loadApps}>Retry</button>
+        </div>
       ) : apps.length === 0 ? (
         <div className="empty-state card">
           <IconFileText />
@@ -400,7 +565,13 @@ function ApplicationsView() {
                 return (
                   <tr key={app.id} style={{borderBottom:'1px solid var(--gray-100)', transition:'background .15s'}} onMouseOver={e => e.currentTarget.style.background='var(--gray-50)'} onMouseOut={e => e.currentTarget.style.background='transparent'}>
                     <td style={{padding:'16px 24px', fontWeight:'600', color:'var(--gray-900)'}}>{app.opportunity ? app.opportunity.title : `Opp #${app.opportunity_id}`}</td>
-                    <td style={{padding:'16px 24px', color:'var(--gray-600)'}}>{app.opportunity ? app.opportunity.company.company_name : 'Unknown'}</td>
+                    <td style={{padding:'16px 24px'}}>
+                      {app.opportunity?.company ? (
+                        <button onClick={() => navigate(`/company/${app.opportunity.company.id}`)} style={{background:'none', border:'none', padding:0, color:'var(--blue-600)', fontWeight:'600', cursor:'pointer', fontSize:'14px', textDecoration:'underline'}}>
+                          {app.opportunity.company.company_name}
+                        </button>
+                      ) : <span style={{color:'var(--gray-500)'}}>{app.opportunity?.title ? 'External' : 'Unknown'}</span>}
+                    </td>
                     <td style={{padding:'16px 24px', color:'var(--gray-500)', fontSize:'14px'}}>{new Date(app.applied_at).toLocaleDateString()}</td>
                     <td style={{padding:'16px 24px'}}>
                       <span style={{display:'inline-flex', alignItems:'center', gap:'6px', background:s.bg, color:s.color, padding:'4px 10px', borderRadius:'100px', fontSize:'12px', fontWeight:'700'}}>
@@ -425,7 +596,11 @@ function ApplicationsView() {
             <div className="modal-header" style={{borderBottom:'1px solid var(--gray-200)', paddingBottom:'20px', marginBottom:'20px'}}>
               <div>
                 <h3 className="modal-title" style={{fontSize:'22px', marginBottom:'4px'}}>{viewingApp.opportunity.title}</h3>
-                <p style={{fontSize:'16px', color:'var(--blue-600)', fontWeight:'600'}}>{viewingApp.opportunity.company.company_name}</p>
+                {viewingApp.opportunity.company ? (
+                  <button onClick={() => { navigate(`/company/${viewingApp.opportunity.company.id}`); setViewingApp(null); }} style={{background:'none', border:'none', padding:0, fontSize:'16px', color:'var(--blue-600)', fontWeight:'600', cursor:'pointer', textDecoration:'underline'}}>
+                    {viewingApp.opportunity.company.company_name}
+                  </button>
+                ) : <span style={{fontSize:'16px', color:'var(--gray-500)', fontWeight:'600'}}>Unknown Company</span>}
               </div>
               <button className="modal-close" onClick={() => setViewingApp(null)}><IconX /></button>
             </div>
@@ -462,7 +637,7 @@ function ApplicationsView() {
 }
 
 // ── PROFILE VIEW ───────────────────────────────────────────────
-function ProfileView() {
+function ProfileView({ onProfileSaved }) {
   const [profile, setProfile] = useState(null);
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState(false);
@@ -491,29 +666,46 @@ function ProfileView() {
   };
 
   const handleSave = async () => {
-    if (!formData.full_name?.trim() || !formData.contact_email?.trim()) {
-      alert("Full Name and Contact Email are mandatory fields.");
+    if (!formData.full_name?.trim()) {
+      alert("Full Name is required.");
       return;
     }
-    const payload = { ...formData, graduation_year: formData.graduation_year ? parseInt(formData.graduation_year) : null };
+    // Convert empty strings to null so FastAPI doesn't reject them as invalid EmailStr / int
+    const payload = {
+      ...formData,
+      graduation_year: formData.graduation_year ? parseInt(formData.graduation_year) : null,
+      contact_email: formData.contact_email?.trim() || null,
+      contact_phone: formData.contact_phone?.trim() || null,
+      field_of_study: formData.field_of_study?.trim() || null,
+    };
     try {
       if (profile) {
         await api.patchStudentProfile(payload);
         setEditing(false); loadProfile();
       } else {
         await api.createStudentProfile(payload);
-        window.location.reload(); // Reload to unlock dashboard!
+        await loadProfile();
+        onProfileSaved?.();
       }
-    } catch (e) { alert("Error saving profile"); }
+    } catch (e) { alert(e.response?.data?.detail || JSON.stringify(e.response?.data) || "Error saving profile"); }
   };
 
   const handlePhotoUpload = async (e) => {
     const file = e.target.files[0];
     if (!file) return;
+    if (!['image/jpeg', 'image/jpg', 'image/png'].includes(file.type)) {
+      alert("Only JPEG and PNG images are allowed.");
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      alert("Profile photo must be smaller than 5 MB.");
+      return;
+    }
     try {
       setLoading(true);
       await api.uploadStudentPicture(file);
       await loadProfile();
+      window.dispatchEvent(new Event('profile-updated'));
     } catch (err) { alert("Failed to upload photo"); setLoading(false); }
   };
 
@@ -522,6 +714,10 @@ function ProfileView() {
     if (!file) return;
     if (file.type !== 'application/pdf') {
       alert("Only PDF files are allowed for CVs.");
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      alert("CV must be smaller than 10 MB.");
       return;
     }
     try {
@@ -602,10 +798,12 @@ function ProfileView() {
         <div style={{height:'120px', background:'var(--hero-gradient)'}}></div>
         <div style={{padding:'0 32px 32px', position:'relative'}}>
           <div style={{display:'flex', justifyContent:'space-between', alignItems:'flex-end', marginTop:'-40px', marginBottom:'24px'}}>
-            <div className="profile-avatar" style={{ width: '100px', height: '100px', border:'4px solid white', boxShadow:'var(--shadow-sm)', position:'relative', cursor:'pointer', fontSize:'32px', fontWeight:'800' }}>
-              {profile.profile_picture ? <img src={profile.profile_picture} alt="Avatar" /> : (profile.full_name?.charAt(0) || 'U').toUpperCase()}
-              <label style={{ position:'absolute', inset:0, background:'rgba(0,0,0,0.5)', color:'white', display:'flex', alignItems:'center', justifyContent:'center', fontSize:'12px', fontWeight:'700', opacity:0, transition:'opacity .2s', cursor:'pointer' }} onMouseOver={e=>e.currentTarget.style.opacity=1} onMouseOut={e=>e.currentTarget.style.opacity=0}>
-                UPLOAD
+            <div style={{ position:'relative', width:'100px', height:'100px', flexShrink:0 }}>
+              <div className="profile-avatar" style={{ width:'100%', height:'100%', border:'4px solid white', boxShadow:'var(--shadow-sm)', fontSize:'32px', fontWeight:'800' }}>
+                {profile.profile_picture ? <img src={profile.profile_picture} alt="Avatar" style={{width:'100%',height:'100%',objectFit:'cover',borderRadius:'50%'}} /> : (profile.full_name?.charAt(0) || 'U').toUpperCase()}
+              </div>
+              <label title="Upload profile photo" style={{ position:'absolute', bottom:'2px', right:'2px', width:'28px', height:'28px', borderRadius:'50%', background:'var(--blue-600)', border:'2px solid white', display:'flex', alignItems:'center', justifyContent:'center', cursor:'pointer', boxShadow:'0 1px 4px rgba(0,0,0,0.25)' }}>
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
                 <input type="file" accept="image/png, image/jpeg" style={{display:'none'}} onChange={handlePhotoUpload} />
               </label>
             </div>
@@ -669,7 +867,7 @@ function ProfileView() {
             <div>
               <div style={{fontSize:'11px', fontWeight:'700', color:'var(--gray-400)', textTransform:'uppercase'}}>Resume</div>
               <div style={{marginTop:'4px', display:'flex', gap:'8px', alignItems:'center'}}>
-                {profile.cv ? <a href={`http://127.0.0.1:8000/${profile.cv.file_path}`} target="_blank" rel="noreferrer" className="btn-sm btn-ghost-sm" style={{textDecoration:'none'}}><IconFileText size={14}/> View Resume</a> : <span style={{fontSize:'14px', color:'var(--gray-500)'}}>Not uploaded</span>}
+                {profile.cv ? <a href={profile.cv.file_path} target="_blank" rel="noreferrer" className="btn-sm btn-ghost-sm" style={{textDecoration:'none'}}><IconFileText size={14}/> View Resume</a> : <span style={{fontSize:'14px', color:'var(--gray-500)'}}>Not uploaded</span>}
                 <label className="btn-sm btn-primary-sm" style={{cursor:'pointer', margin:0}}>
                   Upload CV
                   <input type="file" accept="application/pdf" style={{display:'none'}} onChange={handleCvUpload} />
@@ -685,23 +883,39 @@ function ProfileView() {
 
 // ── SEARCH VIEW ────────────────────────────────────────────────
 function SearchView() {
+  const navigate = useNavigate();
   const [query, setQuery] = useState('');
   const [type, setType] = useState('companies');
   const [results, setResults] = useState([]);
   const [loading, setLoading] = useState(false);
   const [viewingProfile, setViewingProfile] = useState(null);
+  const [page, setPage] = useState(1);
+  const [hasMore, setHasMore] = useState(false);
+  const LIMIT = 10;
 
-  const handleSearch = async (e) => {
-    e.preventDefault();
-    if (!query) return;
+  const runSearch = async (q, t, p) => {
+    if (!q) return;
     setLoading(true);
     try {
-      const res = type === 'companies' ? await api.searchCompanies(query) : await api.searchStudents(query);
+      const res = t === 'companies' ? await api.searchCompanies(q, p, LIMIT) : await api.searchStudents(q, p, LIMIT);
       setResults(res.data);
+      setHasMore(res.data.length === LIMIT);
     } catch(e) {
       if(e.response?.status === 404) setResults([]);
       else console.error(e);
     } finally { setLoading(false); }
+  };
+
+  const handleSearch = async (e) => {
+    e.preventDefault();
+    setPage(1);
+    runSearch(query, type, 1);
+  };
+
+  const goToPage = (p) => {
+    setPage(p);
+    runSearch(query, type, p);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   return (
@@ -723,7 +937,7 @@ function SearchView() {
       ) : results.length > 0 ? (
         <div style={{display:'grid', gridTemplateColumns:'repeat(auto-fill, minmax(300px, 1fr))', gap:'16px'}}>
           {results.map(r => (
-            <div key={r.id} className="card" style={{padding:'20px', display:'flex', alignItems:'center', gap:'16px', marginBottom:0, cursor:'pointer', transition: 'box-shadow 0.2s', ':hover': {boxShadow: 'var(--shadow-md)'}}} onClick={() => setViewingProfile(r)}>
+            <div key={r.id} className="card" style={{padding:'20px', display:'flex', alignItems:'center', gap:'16px', marginBottom:0, cursor:'pointer', transition: 'box-shadow 0.2s', ':hover': {boxShadow: 'var(--shadow-md)'}}} onClick={() => type === 'companies' ? navigate(`/company/${r.id}`) : setViewingProfile(r)}>
               <div className="applicant-avatar" style={{width:'56px', height:'56px', fontSize:'20px', overflow:'hidden'}}>
                 {r.profile_picture ? (
                   <img src={r.profile_picture} alt="Avatar" style={{width:'100%', height:'100%', objectFit:'cover'}} />
@@ -737,6 +951,14 @@ function SearchView() {
               </div>
             </div>
           ))}
+          {/* Pagination */}
+          {(page > 1 || hasMore) && (
+            <div style={{gridColumn:'1/-1', display:'flex', justifyContent:'center', alignItems:'center', gap:'8px', paddingTop:'8px'}}>
+              <button onClick={() => goToPage(page - 1)} disabled={page === 1} className="btn-ghost" style={{padding:'8px 16px', margin:0, fontSize:'13px', opacity: page === 1 ? 0.4 : 1}}>← Prev</button>
+              <span style={{fontSize:'14px', fontWeight:'600', color:'var(--gray-600)', padding:'0 12px'}}>Page {page}</span>
+              <button onClick={() => goToPage(page + 1)} disabled={!hasMore} className="btn-ghost" style={{padding:'8px 16px', margin:0, fontSize:'13px', opacity: !hasMore ? 0.4 : 1}}>Next →</button>
+            </div>
+          )}
         </div>
       ) : query && !loading ? (
         <div className="empty-state card">
@@ -798,7 +1020,7 @@ function SearchView() {
                     {viewingProfile.cv && (
                       <div style={{gridColumn: '1 / -1'}}>
                         <div style={{fontSize:'12px', fontWeight:'700', color:'var(--gray-500)', textTransform:'uppercase', marginBottom:'4px'}}>Resume</div>
-                        <a href={`http://127.0.0.1:8000/${viewingProfile.cv.file_path}`} target="_blank" rel="noreferrer" className="btn-sm btn-ghost-sm" style={{textDecoration:'none', display:'inline-flex', alignItems:'center', gap:'8px', marginTop:'4px', width:'auto'}}>
+                        <a href={viewingProfile.cv.file_path} target="_blank" rel="noreferrer" className="btn-sm btn-ghost-sm" style={{textDecoration:'none', display:'inline-flex', alignItems:'center', gap:'8px', marginTop:'4px', width:'auto'}}>
                           <IconFileText size={16}/> View Resume
                         </a>
                       </div>

@@ -19,6 +19,14 @@ export default function DashboardLayout({ children, navItems, activeTab, onTabCh
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [resendCooldown, setResendCooldown] = useState(60);
+  const [profileRefreshKey, setProfileRefreshKey] = useState(0);
+
+  // Listen for profile updates dispatched by child views (e.g. after photo upload)
+  useEffect(() => {
+    const handler = () => setProfileRefreshKey(k => k + 1);
+    window.addEventListener('profile-updated', handler);
+    return () => window.removeEventListener('profile-updated', handler);
+  }, []);
 
   // Poll for verification if needed
   useEffect(() => {
@@ -89,7 +97,7 @@ export default function DashboardLayout({ children, navItems, activeTab, onTabCh
       }
     };
     fetchProfile();
-  }, [role, authUser?.is_verified, onTabChange]);
+  }, [role, authUser?.is_verified, onTabChange, profileRefreshKey]);
 
   // Full screen loading while checking profile status
   if (!authUser || (authUser.is_verified && isCheckingProfile)) {

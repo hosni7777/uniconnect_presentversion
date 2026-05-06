@@ -5,19 +5,50 @@ import * as api from '../api/companyApi';
 import companyLogo from '../assets/logo.jpg';
 
 export default function CompanyDashboard() {
-  const [activeTab, setActiveTab] = useState('opportunities');
+  const [activeTab,      setActiveTab]      = useState('opportunities');
+  const [profileChecked, setProfileChecked] = useState(false);
+  const [hasProfile,     setHasProfile]     = useState(true);
+
+  useEffect(() => {
+    api.getCompanyProfile()
+      .then(() => { setHasProfile(true);  setProfileChecked(true); })
+      .catch(e => {
+        setHasProfile(e.response?.status !== 404);
+        setProfileChecked(true);
+        if (e.response?.status === 404) setActiveTab('profile');
+      });
+  }, []);
 
   const navItems = [
     { id: 'opportunities', label: 'My Opportunities', icon: IconBriefcase },
-    { id: 'profile', label: 'Company Profile', icon: IconBuilding },
-    { id: 'search', label: 'Search Students', icon: IconSearch }
+    { id: 'profile',       label: 'Company Profile',  icon: IconBuilding },
+    { id: 'search',        label: 'Search Students',  icon: IconSearch }
   ];
 
+  const handleTabChange = (tab) => {
+    if (!hasProfile && tab !== 'profile') {
+      alert('Please complete your company profile before accessing other features.');
+      return;
+    }
+    setActiveTab(tab);
+  };
+
+  if (!profileChecked) return (
+    <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#f8fafc' }}>
+      <div style={{ width: '40px', height: '40px', border: '4px solid #e2e8f0', borderTopColor: '#2563eb', borderRadius: '50%', animation: 'spin 0.8s linear infinite' }} />
+    </div>
+  );
+
   return (
-    <DashboardLayout navItems={navItems} activeTab={activeTab} onTabChange={setActiveTab}>
+    <DashboardLayout navItems={navItems} activeTab={activeTab} onTabChange={handleTabChange}>
+      {!hasProfile && activeTab !== 'profile' && (
+        <div style={{ background: '#fef9c3', border: '1px solid #fde68a', borderRadius: '10px', padding: '14px 20px', marginBottom: '20px', color: '#92400e', fontWeight: 600, fontSize: '14px' }}>
+          ⚠️ Please complete your company profile to access all features.
+        </div>
+      )}
       {activeTab === 'opportunities' && <OpportunitiesView />}
-      {activeTab === 'profile' && <CompanyProfileView />}
-      {activeTab === 'search' && <CompanySearchView />}
+      {activeTab === 'profile'       && <CompanyProfileView onProfileSaved={() => setHasProfile(true)} />}
+      {activeTab === 'search'        && <CompanySearchView />}
     </DashboardLayout>
   );
 }
@@ -206,7 +237,7 @@ function OpportunitiesView() {
                       </div>
 
                       {app.student.cv && (
-                        <a href={`http://127.0.0.1:8000/${app.student.cv.file_path}`} target="_blank" rel="noreferrer" className="btn-sm btn-ghost-sm" style={{textDecoration:'none', marginBottom:'16px', display:'inline-flex'}}>
+                        <a href={app.student.cv.file_path} target="_blank" rel="noreferrer" className="btn-sm btn-ghost-sm" style={{textDecoration:'none', marginBottom:'16px', display:'inline-flex'}}>
                           <IconFileText size={16} /> View CV / Resume
                         </a>
                       )}
@@ -324,7 +355,7 @@ function CreateOpportunityForm({ onCancel, onSuccess }) {
 }
 
 // ── COMPANY PROFILE VIEW ───────────────────────────────────────
-function CompanyProfileView() {
+function CompanyProfileView({ onProfileSaved }) {
   const [profile, setProfile] = useState(null);
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState(false);
@@ -361,7 +392,8 @@ function CompanyProfileView() {
         setEditing(false); loadProfile();
       } else {
         await api.createCompanyProfile(formData);
-        window.location.reload(); // Reload to unlock dashboard!
+        await loadProfile();
+        onProfileSaved?.();
       }
     } catch (e) { alert("Error saving profile"); }
   };
@@ -369,6 +401,14 @@ function CompanyProfileView() {
   const handlePhotoUpload = async (e) => {
     const file = e.target.files[0];
     if (!file) return;
+    if (!['image/jpeg', 'image/jpg', 'image/png'].includes(file.type)) {
+      alert("Only JPEG and PNG images are allowed.");
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      alert("Company logo must be smaller than 5 MB.");
+      return;
+    }
     try {
       setLoading(true);
       await api.uploadCompanyPicture(file);
@@ -435,10 +475,12 @@ function CompanyProfileView() {
         <div style={{height:'120px', background:'linear-gradient(135deg, var(--gray-800), var(--gray-900))'}}></div>
         <div style={{padding:'0 32px 32px', position:'relative'}}>
           <div style={{display:'flex', justifyContent:'space-between', alignItems:'flex-end', marginTop:'-40px', marginBottom:'24px'}}>
-            <div className="profile-avatar" style={{ width: '100px', height: '100px', border:'4px solid white', boxShadow:'var(--shadow-sm)', position:'relative', cursor:'pointer', background:'white', fontSize:'32px', fontWeight:'800' }}>
-              {profile.profile_picture ? <img src={profile.profile_picture} alt="Logo" style={{objectFit:'contain', padding:'4px', width:'100%', height:'100%'}} /> : (profile.company_name?.charAt(0) || 'C').toUpperCase()}
-              <label style={{ position:'absolute', inset:0, background:'rgba(0,0,0,0.5)', color:'white', display:'flex', alignItems:'center', justifyContent:'center', fontSize:'12px', fontWeight:'700', opacity:0, transition:'opacity .2s', cursor:'pointer' }} onMouseOver={e=>e.currentTarget.style.opacity=1} onMouseOut={e=>e.currentTarget.style.opacity=0}>
-                UPLOAD
+            <div style={{ position:'relative', width:'100px', height:'100px', flexShrink:0 }}>
+              <div className="profile-avatar" style={{ width:'100%', height:'100%', border:'4px solid white', boxShadow:'var(--shadow-sm)', background:'white', fontSize:'32px', fontWeight:'800' }}>
+                {profile.profile_picture ? <img src={profile.profile_picture} alt="Logo" style={{objectFit:'contain', padding:'4px', width:'100%', height:'100%', borderRadius:'50%'}} /> : (profile.company_name?.charAt(0) || 'C').toUpperCase()}
+              </div>
+              <label title="Upload company logo" style={{ position:'absolute', bottom:'2px', right:'2px', width:'28px', height:'28px', borderRadius:'50%', background:'var(--blue-600)', border:'2px solid white', display:'flex', alignItems:'center', justifyContent:'center', cursor:'pointer', boxShadow:'0 1px 4px rgba(0,0,0,0.25)' }}>
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
                 <input type="file" accept="image/png, image/jpeg" style={{display:'none'}} onChange={handlePhotoUpload} />
               </label>
             </div>
@@ -489,17 +531,32 @@ function CompanySearchView() {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [page, setPage] = useState(1);
+  const [hasMore, setHasMore] = useState(false);
+  const LIMIT = 10;
 
-  const handleSearch = async (e) => {
-    e.preventDefault();
-    if (!query) return;
+  const runSearch = async (q, p) => {
+    if (!q) return;
     setLoading(true);
     try {
-      const res = await api.searchStudents(query);
+      const res = await api.searchStudents(q, p, LIMIT);
       setResults(res.data);
+      setHasMore(res.data.length === LIMIT);
     } catch(e) {
       if(e.response?.status === 404) setResults([]);
     } finally { setLoading(false); }
+  };
+
+  const handleSearch = async (e) => {
+    e.preventDefault();
+    setPage(1);
+    runSearch(query, 1);
+  };
+
+  const goToPage = (p) => {
+    setPage(p);
+    runSearch(query, p);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   return (
@@ -516,23 +573,32 @@ function CompanySearchView() {
       {loading ? (
         <div className="loading-wrap"><div className="loading-dots"><span/><span/><span/></div></div>
       ) : results.length > 0 ? (
-        <div style={{display:'grid', gridTemplateColumns:'repeat(auto-fill, minmax(300px, 1fr))', gap:'16px'}}>
-          {results.map(r => (
-            <div key={r.id} className="card" style={{padding:'20px', display:'flex', alignItems:'center', gap:'16px', marginBottom:0}}>
-              <div className="applicant-avatar" style={{width:'56px', height:'56px', fontSize:'20px'}}>
-                {r.full_name.charAt(0).toUpperCase()}
+        <div>
+          <div style={{display:'grid', gridTemplateColumns:'repeat(auto-fill, minmax(300px, 1fr))', gap:'16px'}}>
+            {results.map(r => (
+              <div key={r.id} className="card" style={{padding:'20px', display:'flex', alignItems:'center', gap:'16px', marginBottom:0}}>
+                <div className="applicant-avatar" style={{width:'56px', height:'56px', fontSize:'20px'}}>
+                  {r.full_name.charAt(0).toUpperCase()}
+                </div>
+                <div style={{flex:1, minWidth:0}}>
+                  <h4 style={{fontSize:'16px', fontWeight:'700', color:'var(--gray-900)', whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{r.full_name}</h4>
+                  <p style={{fontSize:'13px', color:'var(--gray-500)', marginTop:'2px'}}>{r.field_of_study || 'Student'}</p>
+                  {r.cv ? (
+                    <a href={r.cv.file_path} target="_blank" rel="noreferrer" className="btn-sm btn-ghost-sm" style={{textDecoration:'none', marginTop:'8px', display:'inline-flex', padding:'4px 10px', fontSize:'12px'}}>View Resume</a>
+                  ) : (
+                    <div style={{fontSize:'12px', color:'var(--gray-400)', marginTop:'8px'}}>No Resume</div>
+                  )}
+                </div>
               </div>
-              <div style={{flex:1, minWidth:0}}>
-                <h4 style={{fontSize:'16px', fontWeight:'700', color:'var(--gray-900)', whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{r.full_name}</h4>
-                <p style={{fontSize:'13px', color:'var(--gray-500)', marginTop:'2px'}}>{r.field_of_study || 'Student'}</p>
-                {r.resume_url ? (
-                  <a href={r.resume_url} target="_blank" rel="noreferrer" className="btn-sm btn-ghost-sm" style={{textDecoration:'none', marginTop:'8px', display:'inline-flex', padding:'4px 10px', fontSize:'12px'}}>View Resume</a>
-                ) : (
-                  <div style={{fontSize:'12px', color:'var(--gray-400)', marginTop:'8px'}}>No Resume</div>
-                )}
-              </div>
+            ))}
+          </div>
+          {(page > 1 || hasMore) && (
+            <div style={{display:'flex', justifyContent:'center', alignItems:'center', gap:'8px', paddingTop:'20px'}}>
+              <button onClick={() => goToPage(page - 1)} disabled={page === 1} className="btn-ghost" style={{padding:'8px 16px', margin:0, fontSize:'13px', opacity: page === 1 ? 0.4 : 1}}>← Prev</button>
+              <span style={{fontSize:'14px', fontWeight:'600', color:'var(--gray-600)', padding:'0 12px'}}>Page {page}</span>
+              <button onClick={() => goToPage(page + 1)} disabled={!hasMore} className="btn-ghost" style={{padding:'8px 16px', margin:0, fontSize:'13px', opacity: !hasMore ? 0.4 : 1}}>Next →</button>
             </div>
-          ))}
+          )}
         </div>
       ) : query && !loading ? (
         <div className="empty-state card">

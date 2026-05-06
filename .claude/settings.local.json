@@ -1,0 +1,9 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(node --input-type=module --eval ' *)",
+      "PowerShell(Get-ChildItem -Path \"c:\\\\Users\\\\Admin\\\\Desktop\\\\SUD-main\\\\frontend-react\\\\src\" -Recurse | Select-Object FullName | ForEach-Object { $_.FullName })",
+      "Bash(curl -s \"http://localhost:8000/opportunities/feed?page=1&limit=5\" -H \"Authorization: Bearer test\")"
+    ]
+  }
+}

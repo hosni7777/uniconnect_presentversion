@@ -2,16 +2,13 @@ from typing import Annotated, Optional
 from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy.orm import Session
 from sqlalchemy import select, union_all, literal
-from slowapi import Limiter
-from slowapi.util import get_remote_address
 
 import schemas
 import models
 import exceptions
 from database import get_db
 from auth import get_current_user
-
-limiter = Limiter(key_func=get_remote_address)
+from limiter import limiter
 
 router = APIRouter(
     prefix="/opportunities",
@@ -48,11 +45,13 @@ def get_feed(
 
     skip = (page - 1) * limit
 
-    #  COMPANY OPPORTUNITIES QUERY 
+    #  COMPANY OPPORTUNITIES QUERY
     company_query = db.query(
         models.Opportunity.id,
         models.Opportunity.title,
         models.Company.company_name,
+        models.Company.id.label("company_id"),
+        models.Company.profile_picture.label("company_logo"),
         models.Opportunity.salary_min,
         models.Opportunity.salary_max,
         models.Opportunity.currency,
@@ -71,11 +70,13 @@ def get_feed(
         models.Opportunity.is_open.is_(True)
     )
 
-    # PLATFORM OPPORTUNITIES QUERY 
+    # PLATFORM OPPORTUNITIES QUERY
     platform_query = db.query(
         models.PlatformOpportunity.id,
         models.PlatformOpportunity.title,
         models.PlatformOpportunity.company_name,
+        literal(None).label("company_id"),
+        literal(None).label("company_logo"),
         models.PlatformOpportunity.salary_min,
         models.PlatformOpportunity.salary_max,
         models.PlatformOpportunity.currency,
@@ -139,6 +140,8 @@ def get_feed(
             id=row.id,
             title=row.title,
             company_name=row.company_name,
+            company_id=getattr(row, 'company_id', None),
+            company_logo=getattr(row, 'company_logo', None),
             salary_min=row.salary_min,
             salary_max=row.salary_max,
             currency=row.currency,

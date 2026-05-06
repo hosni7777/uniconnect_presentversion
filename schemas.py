@@ -1,6 +1,7 @@
-from pydantic import BaseModel, EmailStr, Field, ConfigDict
+from pydantic import BaseModel, EmailStr, Field, ConfigDict, field_validator
 from datetime import datetime
 from typing import Literal, Optional, List
+import re
 #enumertae fields
 FieldType = Literal[
     "software", "frontend", "backend", "fullstack",
@@ -8,6 +9,17 @@ FieldType = Literal[
     "mobile", "devops", "finance", "marketing",
     "design", "management", "other"
 ]
+
+def _validate_password_strength(v: str) -> str:
+    if not re.search(r"[A-Z]", v):
+        raise ValueError("Password must contain at least one uppercase letter")
+    if not re.search(r"[a-z]", v):
+        raise ValueError("Password must contain at least one lowercase letter")
+    if not re.search(r"[0-9]", v):
+        raise ValueError("Password must contain at least one number")
+    if not re.search(r"[^A-Za-z0-9]", v):
+        raise ValueError("Password must contain at least one special character")
+    return v
 
 # user
 class UserBase(BaseModel):
@@ -19,12 +31,38 @@ class UserCreate(UserBase):
     password: str = Field(min_length=8)
     role: Literal["student", "company"]
 
+    @field_validator("password")
+    @classmethod
+    def password_strength(cls, v: str) -> str:
+        return _validate_password_strength(v)
+
 class UserRead(UserBase):
     id: int
     is_verified: bool
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str
+    new_password: str = Field(min_length=8)
+
+    @field_validator("new_password")
+    @classmethod
+    def password_strength(cls, v: str) -> str:
+        return _validate_password_strength(v)
+
+class ResetPasswordRequest(BaseModel):
+    token: str
+    new_password: str = Field(min_length=8)
+
+    @field_validator("new_password")
+    @classmethod
+    def password_strength(cls, v: str) -> str:
+        return _validate_password_strength(v)
+
+class ForgotPasswordRequest(BaseModel):
+    email: EmailStr
 
 
 # cv
@@ -133,8 +171,8 @@ class OpportunityCreate(OpportunityBase):
 class OpportunityRead(OpportunityBase):
     id: int
     created_at: datetime
-    company: CompanySlimRead
-    application_url: Optional[str] = None  
+    company: Optional[CompanySlimRead] = None
+    application_url: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
 #opportunity slim read for listing without company details
@@ -231,6 +269,8 @@ class UnifiedOpportunityRead(BaseModel):
     id: int
     title: str
     company_name: str
+    company_id: Optional[int] = None
+    company_logo: Optional[str] = None
     salary_min: Optional[int] = None
     salary_max: Optional[int] = None
     currency: Optional[str] = "USD"
@@ -241,7 +281,7 @@ class UnifiedOpportunityRead(BaseModel):
     is_open: bool
     created_at: datetime
     source: str
-    application_url: Optional[str] = None  # ← add this
+    application_url: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -255,6 +295,7 @@ class ApplicationDetailRead(BaseModel):
     id: int
     student_id: int
     status: Optional[str] = "pending"
+    cover_letter: Optional[str] = None
     applied_at: datetime
 
     model_config = ConfigDict(from_attributes=True)

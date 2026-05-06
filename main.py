@@ -7,16 +7,16 @@ from scalar_fastapi import get_scalar_api_reference
 from sqladmin import Admin, ModelView
 from sqladmin.authentication import AuthenticationBackend
 from starlette.requests import Request
+from starlette.middleware.sessions import SessionMiddleware
 from dotenv import load_dotenv
 import os
 from scraper.scraper_scheduler import start_scheduler
-# from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 
-from slowapi import Limiter, _rate_limit_exceeded_handler
-from slowapi.util import get_remote_address
+from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
+from limiter import limiter
 from routes import learning
 
 
@@ -40,17 +40,18 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(SessionMiddleware, secret_key=os.getenv("ADMIN_SECRET_KEY"))
 @app.on_event("startup")
 async def startup_event():
     start_scheduler()
 
 
-limiter = Limiter(key_func=get_remote_address)
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 app.add_middleware(SlowAPIMiddleware)
 
-# ---------------- STATIC FILES ----------------
+# ---------------- STATIC FILE SERVING ----------------
+os.makedirs("uploads", exist_ok=True)
 app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
 
 # ---------------- ROUTERS ----------------

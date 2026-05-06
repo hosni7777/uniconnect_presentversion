@@ -55,15 +55,24 @@ export const searchCompanies = (name, page = 1, limit = 10) =>
 export const searchStudents = (name, page = 1, limit = 10) => 
   api.get('/students/search/students', { params: { name, page, limit } });
 
-// ── LEARNING HUB (existing) ────────────────────────────────────────────────────────────
+// ── LEARNING HUB ──────────────────────────────────────────────────────────────────────
 
-export const getLearningFields = () => api.get('/learning/fields');
+export const getLearningFields   = ()       => api.get('/learning/fields');
 export const getLearningChildren = (nodeId) => api.get(`/learning/nodes/${nodeId}/children`);
-export const getNodeResources = (nodeId) => api.get(`/learning/nodes/${nodeId}/resources`);
-export const enrollInPath = (nodeId) => api.post(`/learning/enroll/${nodeId}`);
-export const getMyPaths = () => api.get('/learning/my-paths');
-export const markNodeComplete = (nodeId) => api.post(`/learning/nodes/${nodeId}/complete`);
-export const unmarkNodeComplete = (nodeId) => api.delete(`/learning/nodes/${nodeId}/complete`);
-export const getLearningSteps = (nodeId) => api.get(`/learning/nodes/${nodeId}/steps`);
-export const markStepComplete = (data) => api.post('/learning/progress', data);
-export const unmarkStepComplete = (stepId) => api.delete(`/learning/progress/${stepId}`);
+export const getRoadmap          = (nodeId) => api.get(`/learning/nodes/${nodeId}/roadmap`);
+export const getFullRoad         = (nodeId) => api.get(`/learning/nodes/${nodeId}/full-road`);
+export const enrollInPath        = (nodeId) => api.post(`/learning/enroll/${nodeId}`);
+export const unenrollFromPath    = (nodeId) => api.delete(`/learning/enroll/${nodeId}`);
+export const getMyPaths          = ()       => api.get('/learning/my-paths');
+export const markStepComplete    = (stepId) => api.post(`/learning/steps/${stepId}/complete`);
+export const unmarkStepComplete  = (stepId) => api.delete(`/learning/steps/${stepId}/complete`);
+
+// ── PROFILE PICTURE ───────────────────────────────────────────────────────────
+
+export const uploadProfilePicture = (file) => {
+  const formData = new FormData();
+  formData.append('file', file);
+  return api.post('/students/profile/picture', formData, {
+    headers: { 'Content-Type': 'multipart/form-data' }
+  });
+};

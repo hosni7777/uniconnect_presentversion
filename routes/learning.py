@@ -6,11 +6,6 @@ from datetime import datetime
 import models
 from database import get_db
 from auth import get_current_user
-from schemas import (
-    NodeResourceCreate,
-    NodeProgressCreate,
-    ProgressCreate,           # kept for legacy step-based progress
-)
 
 router = APIRouter(
     prefix="/learning",
@@ -21,7 +16,31 @@ db_dependency = Annotated[Session, Depends(get_db)]
 current_user_dependency = Annotated[models.User, Depends(get_current_user)]
 
 
+# ── Guards ────────────────────────────────────────────────────────────────────
+
+def _require_student(current_user: models.User, db: Session) -> models.Student:
+    if current_user.role != "student":
+        raise HTTPException(status_code=403, detail="Only students can access learning paths")
+    student = db.query(models.Student).filter(models.Student.id == current_user.id).first()
+    if not student:
+        raise HTTPException(status_code=404, detail="Student profile not found")
+    return student
+
+
 # ── Helpers ───────────────────────────────────────────────────────────────────
+
+def _get_full_path_nodes(node: models.TopicNode, db: Session) -> list:
+    """Walk from node up to root, then reverse — returns [root, ..., node]."""
+    path, current = [], node
+    while current:
+        path.append(current)
+        current = db.query(models.TopicNode).filter(
+            models.TopicNode.id == current.parent_id
+        ).first() if current.parent_id else None
+    return list(reversed(path))
+
+
+# ── Serializers ───────────────────────────────────────────────────────────────
 
 def _node_dict(n: models.TopicNode) -> dict:
     return {
@@ -30,30 +49,36 @@ def _node_dict(n: models.TopicNode) -> dict:
         "level_name":  n.level_name,
         "parent_id":   n.parent_id,
         "is_leaf":     n.is_leaf,
-        "node_type":   n.node_type,   # 'choice' | 'auto'
+        "node_type":   n.node_type,
         "description": n.description,
         "difficulty":  n.difficulty,
         "icon":        n.icon,
     }
 
 
-def _resource_dict(r: models.NodeResource) -> dict:
+def _step_dict(s: models.RoadmapStep, completed_ids: set) -> dict:
     return {
-        "id":            r.id,
-        "node_id":       r.node_id,
-        "title":         r.title,
-        "url":           r.url,
-        "type":          r.type,
-        "platform":      r.platform,
-        "difficulty":    r.difficulty,
-        "display_order": r.display_order,
+        "id":             s.id,
+        "order":          s.order,
+        "title":          s.title,
+        "description":    s.description,
+        "why_it_matters": s.why_it_matters,
+        "is_completed":   s.id in completed_ids,
+        "resources": [
+            {
+                "id":       r.id,
+                "title":    r.title,
+                "url":      r.url,
+                "type":     r.type,
+                "platform": r.platform,
+            }
+            for r in sorted(s.resources, key=lambda r: r.id)
+        ],
     }
 
 
-def build_full_path(node: models.TopicNode, db: Session) -> list:
-    """Walk up the tree to build the full path from root to this node."""
-    path = []
-    current = node
+def _breadcrumb(node: models.TopicNode, db: Session) -> list:
+    path, current = [], node
     while current:
         path.append(_node_dict(current))
         current = db.query(models.TopicNode).filter(
@@ -62,11 +87,11 @@ def build_full_path(node: models.TopicNode, db: Session) -> list:
     return list(reversed(path))
 
 
-# ── Student — Browse & Navigate ───────────────────────────────────────────────
+# ── Browse ────────────────────────────────────────────────────────────────────
 
 @router.get("/fields")
 def get_fields(db: db_dependency, current_user: current_user_dependency):
-    """Get all root nodes (fields: Backend, Frontend, AI…)"""
+    """List all top-level learning fields."""
     fields = db.query(models.TopicNode).filter(
         models.TopicNode.parent_id.is_(None)
     ).order_by(models.TopicNode.label).all()
@@ -74,283 +99,265 @@ def get_fields(db: db_dependency, current_user: current_user_dependency):
 
 
 @router.get("/nodes/{node_id}/children")
-def get_children(
-    node_id: int,
-    db: db_dependency,
-    current_user: current_user_dependency
-):
-    """
-    Get next choices after selecting a node.
-    Also resolves 'auto' nodes – injects them automatically before returning
-    the next 'choice' batch to the student.
-    """
+def get_children(node_id: int, db: db_dependency, current_user: current_user_dependency):
+    """Return the choices available at a given node."""
     node = db.query(models.TopicNode).filter(models.TopicNode.id == node_id).first()
     if not node:
         raise HTTPException(status_code=404, detail="Node not found")
 
     children = db.query(models.TopicNode).filter(
         models.TopicNode.parent_id == node_id
-    ).all()
-
-    # Separate auto-injected nodes from user-choice nodes
-    auto_nodes   = [c for c in children if c.node_type == "auto"]
-    choice_nodes = [c for c in children if c.node_type == "choice"]
+    ).order_by(models.TopicNode.label).all()
 
     return {
-        "current":       _node_dict(node),
-        "auto_injected": [_node_dict(a) for a in auto_nodes],   # shown inline, not as choices
-        "children":      [_node_dict(c) for c in choice_nodes], # user picks one
+        "current":  _node_dict(node),
+        "is_leaf":  node.is_leaf,
+        "children": [_node_dict(c) for c in children],
     }
 
 
-@router.get("/nodes/{node_id}/resources")
-def get_node_resources(
-    node_id: int,
-    db: db_dependency,
-    current_user: current_user_dependency
-):
-    """Get resources for a node, ordered by difficulty (Beginner → Intermediate → Advanced)."""
-    node = db.query(models.TopicNode).filter(models.TopicNode.id == node_id).first()
-    if not node:
-        raise HTTPException(status_code=404, detail="Node not found")
-
-    DIFF_ORDER = {"Beginner": 0, "Intermediate": 1, "Advanced": 2}
-    resources = sorted(
-        node.resources,
-        key=lambda r: (DIFF_ORDER.get(r.difficulty, 0), r.display_order)
-    )
-
-    # Node progress for this student
-    prog = db.query(models.StudentNodeProgress).filter(
-        models.StudentNodeProgress.student_id == current_user.id,
-        models.StudentNodeProgress.node_id == node_id
-    ).first()
-
-    return {
-        "node":         _node_dict(node),
-        "full_path":    build_full_path(node, db),
-        "is_completed": prog.is_completed if prog else False,
-        "completed_at": prog.completed_at if prog else None,
-        "resources":    [_resource_dict(r) for r in resources],
-    }
-
-
-@router.get("/nodes/{node_id}/steps")
-def get_steps(
-    node_id: int,
-    db: db_dependency,
-    current_user: current_user_dependency
-):
-    """
-    Legacy: get roadmap steps for a leaf node (kept for backward compat).
-    New system uses get_node_resources instead.
-    """
+@router.get("/nodes/{node_id}/roadmap")
+def get_roadmap(node_id: int, db: db_dependency, current_user: current_user_dependency):
+    """Get the complete roadmap for a leaf node including student progress."""
     node = db.query(models.TopicNode).filter(models.TopicNode.id == node_id).first()
     if not node:
         raise HTTPException(status_code=404, detail="Node not found")
     if not node.is_leaf:
-        raise HTTPException(status_code=400, detail="This node has more choices, it is not a leaf")
+        raise HTTPException(
+            status_code=400,
+            detail="This node has sub-options. Navigate deeper to reach a specific learning path."
+        )
 
     steps = db.query(models.RoadmapStep).filter(
         models.RoadmapStep.node_id == node_id
     ).order_by(models.RoadmapStep.order).all()
 
     step_ids = [s.id for s in steps]
-    progress = db.query(models.StudentStepProgress).filter(
-        models.StudentStepProgress.student_id == current_user.id,
-        models.StudentStepProgress.step_id.in_(step_ids)
-    ).all()
-    completed_step_ids = {p.step_id for p in progress if p.is_completed}
+    completed_ids = {
+        p.step_id
+        for p in db.query(models.StudentStepProgress).filter(
+            models.StudentStepProgress.student_id == current_user.id,
+            models.StudentStepProgress.step_id.in_(step_ids),
+            models.StudentStepProgress.is_completed.is_(True)
+        ).all()
+    } if step_ids else set()
 
-    total     = len(steps)
-    completed = len(completed_step_ids)
-
-    difficulty_map = {"Easy": 1, "Intermediate": 2, "Hard": 3}
-    difficulties = [difficulty_map.get(s.skill.difficulty, 2) for s in steps if s.skill]
-    avg_diff_num = round(sum(difficulties) / len(difficulties), 1) if difficulties else 0
-    avg_diff_label = "Easy" if avg_diff_num <= 1.5 else ("Intermediate" if avg_diff_num <= 2.5 else "Hard")
-    total_hours = sum(s.skill.estimated_hours for s in steps if s.skill)
-
-    return {
-        "path": build_full_path(node, db),
-        "completion": {
-            "total":      total,
-            "completed":  completed,
-            "percentage": round((completed / total) * 100) if total > 0 else 0
-        },
-        "difficulty_summary": {
-            "average_label":          avg_diff_label if difficulties else None,
-            "average_score":          avg_diff_num,
-            "total_estimated_hours":  total_hours
-        },
-        "steps": [
-            {
-                "id":              s.id,
-                "order":           s.order,
-                "title":           s.title,
-                "description":     s.description,
-                "why_it_matters":  s.why_it_matters,
-                "difficulty":      s.skill.difficulty if s.skill else None,
-                "estimated_hours": s.skill.estimated_hours if s.skill else None,
-                "is_completed":    s.id in completed_step_ids,
-                "completed_at":    next(
-                    (p.completed_at for p in progress if p.step_id == s.id), None
-                ),
-                "resources": [
-                    {
-                        "id":       r.id,
-                        "title":    r.title,
-                        "url":      r.url,
-                        "type":     r.type,
-                        "platform": r.platform
-                    }
-                    for r in s.resources
-                ]
-            }
-            for s in steps
-        ]
-    }
-
-
-# ── Student — Progress Tracking ───────────────────────────────────────────────
-
-@router.post("/nodes/{node_id}/complete")
-def mark_node_complete(
-    node_id: int,
-    db: db_dependency,
-    current_user: current_user_dependency
-):
-    """Mark a roadmap node as completed."""
-    node = db.query(models.TopicNode).filter(models.TopicNode.id == node_id).first()
-    if not node:
-        raise HTTPException(status_code=404, detail="Node not found")
-
-    prog = db.query(models.StudentNodeProgress).filter(
-        models.StudentNodeProgress.student_id == current_user.id,
-        models.StudentNodeProgress.node_id == node_id
-    ).first()
-
-    if prog:
-        prog.is_completed = True
-        prog.completed_at = datetime.utcnow()
-    else:
-        db.add(models.StudentNodeProgress(
-            student_id=current_user.id,
-            node_id=node_id,
-            is_completed=True,
-            completed_at=datetime.utcnow()
-        ))
-    db.commit()
-    return {"message": "Node marked as completed"}
-
-
-@router.delete("/nodes/{node_id}/complete")
-def unmark_node_complete(
-    node_id: int,
-    db: db_dependency,
-    current_user: current_user_dependency
-):
-    """Unmark a roadmap node as completed."""
-    prog = db.query(models.StudentNodeProgress).filter(
-        models.StudentNodeProgress.student_id == current_user.id,
-        models.StudentNodeProgress.node_id == node_id
-    ).first()
-    if prog:
-        prog.is_completed = False
-        prog.completed_at = None
-        db.commit()
-    return {"message": "Node unmarked"}
-
-
-# ── Student — Enrollment & My Paths ──────────────────────────────────────────
-
-@router.post("/enroll/{node_id}")
-def enroll_in_path(
-    node_id: int,
-    db: db_dependency,
-    current_user: current_user_dependency
-):
-    """Enroll a student in a learning path (leaf node)."""
-    node = db.query(models.TopicNode).filter(models.TopicNode.id == node_id).first()
-    if not node:
-        raise HTTPException(status_code=404, detail="Node not found")
-
-    existing = db.query(models.StudentPath).filter(
+    enrolled = db.query(models.StudentPath).filter(
         models.StudentPath.student_id == current_user.id,
         models.StudentPath.node_id == node_id
     ).first()
 
-    if not existing:
-        db.add(models.StudentPath(
-            student_id=current_user.id,
-            node_id=node_id
-        ))
-        db.commit()
+    total     = len(steps)
+    completed = len(completed_ids)
 
+    return {
+        "node":        _node_dict(node),
+        "breadcrumb":  _breadcrumb(node, db),
+        "is_enrolled": enrolled is not None,
+        "completion": {
+            "total":      total,
+            "completed":  completed,
+            "percentage": round((completed / total) * 100) if total else 0,
+        },
+        "steps": [_step_dict(s, completed_ids) for s in steps],
+    }
+
+
+@router.get("/nodes/{node_id}/full-road")
+def get_full_road(node_id: int, db: db_dependency, current_user: current_user_dependency):
+    """
+    Get the full learning road for a path: every ancestor node from root to
+    the selected node, each with its own steps and the student's progress.
+    This powers the visual railroad view.
+    """
+    node = db.query(models.TopicNode).filter(models.TopicNode.id == node_id).first()
+    if not node:
+        raise HTTPException(status_code=404, detail="Node not found")
+
+    path_nodes = _get_full_path_nodes(node, db)
+
+    # Collect all steps from every node in the path in one pass
+    steps_by_node: dict[int, list] = {}
+    all_step_ids: list[int] = []
+    for pn in path_nodes:
+        steps = db.query(models.RoadmapStep).filter(
+            models.RoadmapStep.node_id == pn.id
+        ).order_by(models.RoadmapStep.order).all()
+        steps_by_node[pn.id] = steps
+        all_step_ids.extend(s.id for s in steps)
+
+    completed_ids: set[int] = set()
+    if all_step_ids:
+        completed_ids = {
+            p.step_id
+            for p in db.query(models.StudentStepProgress).filter(
+                models.StudentStepProgress.student_id == current_user.id,
+                models.StudentStepProgress.step_id.in_(all_step_ids),
+                models.StudentStepProgress.is_completed.is_(True)
+            ).all()
+        }
+
+    enrolled = db.query(models.StudentPath).filter(
+        models.StudentPath.student_id == current_user.id,
+        models.StudentPath.node_id == node_id
+    ).first()
+
+    stations = []
+    for pn in path_nodes:
+        steps = steps_by_node[pn.id]
+        n_done = sum(1 for s in steps if s.id in completed_ids)
+        total  = len(steps)
+        stations.append({
+            "node": _node_dict(pn),
+            "steps": [_step_dict(s, completed_ids) for s in steps],
+            "completion": {
+                "total":      total,
+                "completed":  n_done,
+                "percentage": round(n_done / total * 100) if total else 0,
+            },
+        })
+
+    return {
+        "is_enrolled": enrolled is not None,
+        "stations":    stations,
+    }
+
+
+# ── Enrollment ────────────────────────────────────────────────────────────────
+
+@router.post("/enroll/{node_id}")
+def enroll(node_id: int, db: db_dependency, current_user: current_user_dependency):
+    """Enroll the student in a specific learning path (must be a leaf node)."""
+    student = _require_student(current_user, db)
+
+    node = db.query(models.TopicNode).filter(models.TopicNode.id == node_id).first()
+    if not node:
+        raise HTTPException(status_code=404, detail="Node not found")
+    if not node.is_leaf:
+        raise HTTPException(
+            status_code=400,
+            detail="You can only enroll in a specific learning path, not a broad field."
+        )
+
+    existing = db.query(models.StudentPath).filter(
+        models.StudentPath.student_id == student.id,
+        models.StudentPath.node_id == node_id
+    ).first()
+    if existing:
+        return {"message": "Already enrolled in this path"}
+
+    db.add(models.StudentPath(student_id=student.id, node_id=node_id))
+    db.commit()
     return {"message": "Enrolled successfully"}
 
 
+@router.delete("/enroll/{node_id}", status_code=204)
+def unenroll(node_id: int, db: db_dependency, current_user: current_user_dependency):
+    """Unenroll the student from a learning path."""
+    student = _require_student(current_user, db)
+
+    path = db.query(models.StudentPath).filter(
+        models.StudentPath.student_id == student.id,
+        models.StudentPath.node_id == node_id
+    ).first()
+    if not path:
+        raise HTTPException(status_code=404, detail="Not enrolled in this path")
+
+    db.delete(path)
+    db.commit()
+
+
+# ── My Paths ──────────────────────────────────────────────────────────────────
+
 @router.get("/my-paths")
 def get_my_paths(db: db_dependency, current_user: current_user_dependency):
-    """Get all paths the student is enrolled in with completion stats."""
-    paths = db.query(models.StudentPath).filter(
-        models.StudentPath.student_id == current_user.id
+    """
+    Get all paths the student is enrolled in. Completion is computed across
+    ALL stations in the full path (root → leaf), not just the leaf node.
+    """
+    student = _require_student(current_user, db)
+
+    enrollments = db.query(models.StudentPath).filter(
+        models.StudentPath.student_id == student.id
     ).all()
 
     result = []
-    for path in paths:
-        node = path.node
+    for enrollment in enrollments:
+        node = enrollment.node
         if not node:
             continue
 
-        # Collect all nodes in the full path branch
-        full_path = build_full_path(node, db)
-        all_node_ids = [n["id"] for n in full_path]
+        # Walk the full path to count steps from every station
+        path_nodes = _get_full_path_nodes(node, db)
+        all_step_ids: list[int] = []
+        for pn in path_nodes:
+            steps = db.query(models.RoadmapStep).filter(
+                models.RoadmapStep.node_id == pn.id
+            ).all()
+            all_step_ids.extend(s.id for s in steps)
 
-        completed = db.query(models.StudentNodeProgress).filter(
-            models.StudentNodeProgress.student_id == current_user.id,
-            models.StudentNodeProgress.node_id.in_(all_node_ids),
-            models.StudentNodeProgress.is_completed.is_(True)
-        ).count()
+        completed = db.query(models.StudentStepProgress).filter(
+            models.StudentStepProgress.student_id == student.id,
+            models.StudentStepProgress.step_id.in_(all_step_ids),
+            models.StudentStepProgress.is_completed.is_(True)
+        ).count() if all_step_ids else 0
 
-        total = len(all_node_ids)
+        total = len(all_step_ids)
 
         result.append({
-            "path_id":     path.id,
+            "path_id":     enrollment.id,
             "node_id":     node.id,
-            "enrolled_at": path.created_at,
-            "full_path":   full_path,
-            "completion":  {
+            "node_label":  node.label,
+            "enrolled_at": enrollment.created_at,
+            "breadcrumb":  _breadcrumb(node, db),
+            "completion": {
                 "total":      total,
                 "completed":  completed,
-                "percentage": round((completed / total) * 100) if total > 0 else 0
-            }
+                "percentage": round((completed / total) * 100) if total else 0,
+            },
         })
 
     return result
 
 
-# ── Legacy step-based progress (kept for backward compat) ────────────────────
+# ── Progress Tracking ─────────────────────────────────────────────────────────
 
-@router.post("/progress")
-def mark_step_complete(
-    data: ProgressCreate,
-    db: db_dependency,
-    current_user: current_user_dependency
-):
-    existing_path = db.query(models.StudentPath).filter(
-        models.StudentPath.student_id == current_user.id,
-        models.StudentPath.node_id == data.node_id
-    ).first()
-    if not existing_path:
-        db.add(models.StudentPath(
-            student_id=current_user.id,
-            node_id=data.node_id
-        ))
+@router.post("/steps/{step_id}/complete")
+def mark_step_complete(step_id: int, db: db_dependency, current_user: current_user_dependency):
+    """Mark a roadmap step as completed."""
+    student = _require_student(current_user, db)
+
+    step = db.query(models.RoadmapStep).filter(models.RoadmapStep.id == step_id).first()
+    if not step:
+        raise HTTPException(status_code=404, detail="Step not found")
+
+    # Step's node must be an ancestor-or-equal of at least one enrolled leaf node
+    enrollments = db.query(models.StudentPath).filter(
+        models.StudentPath.student_id == student.id
+    ).all()
+
+    enrolled = False
+    for enrollment in enrollments:
+        current = enrollment.node
+        while current:
+            if current.id == step.node_id:
+                enrolled = True
+                break
+            current = db.query(models.TopicNode).filter(
+                models.TopicNode.id == current.parent_id
+            ).first() if current.parent_id else None
+        if enrolled:
+            break
+
+    if not enrolled:
+        raise HTTPException(
+            status_code=400,
+            detail="You must be enrolled in a path that includes this step"
+        )
 
     progress = db.query(models.StudentStepProgress).filter(
-        models.StudentStepProgress.student_id == current_user.id,
-        models.StudentStepProgress.step_id == data.step_id
+        models.StudentStepProgress.student_id == student.id,
+        models.StudentStepProgress.step_id == step_id
     ).first()
 
     if progress:
@@ -358,8 +365,8 @@ def mark_step_complete(
         progress.completed_at = datetime.utcnow()
     else:
         db.add(models.StudentStepProgress(
-            student_id=current_user.id,
-            step_id=data.step_id,
+            student_id=student.id,
+            step_id=step_id,
             is_completed=True,
             completed_at=datetime.utcnow()
         ))
@@ -368,19 +375,18 @@ def mark_step_complete(
     return {"message": "Step marked as completed"}
 
 
-@router.delete("/progress/{step_id}")
-def unmark_step(
-    step_id: int,
-    db: db_dependency,
-    current_user: current_user_dependency
-):
+@router.delete("/steps/{step_id}/complete", status_code=204)
+def unmark_step_complete(step_id: int, db: db_dependency, current_user: current_user_dependency):
+    """Unmark a roadmap step as completed."""
+    student = _require_student(current_user, db)
+
     progress = db.query(models.StudentStepProgress).filter(
-        models.StudentStepProgress.student_id == current_user.id,
+        models.StudentStepProgress.student_id == student.id,
         models.StudentStepProgress.step_id == step_id
     ).first()
     if not progress:
-        raise HTTPException(status_code=404, detail="Progress not found")
+        raise HTTPException(status_code=404, detail="No progress record found for this step")
+
     progress.is_completed = False
     progress.completed_at = None
     db.commit()
-    return {"message": "Step unmarked"}

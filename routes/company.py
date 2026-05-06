@@ -1,5 +1,5 @@
 from typing import Annotated
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy.orm import Session
 from fastapi import UploadFile, File
 import shutil
@@ -9,6 +9,7 @@ import models
 import exceptions
 from database import get_db
 from auth import get_current_user
+from limiter import limiter
 
 router = APIRouter(
     prefix="/company",
@@ -327,7 +328,9 @@ def get_company_by_id(
 
 # ---------------- UPLOAD PROFILE PICTURE ----------------
 @router.post("/profile/picture", response_model=schemas.CompanyRead)
+@limiter.limit("10/minute")
 def upload_company_profile_picture(
+    request: Request,
     db: db_dependency,
     current_user: current_user_dependency,
     file: UploadFile = File(...)
@@ -347,16 +350,24 @@ def upload_company_profile_picture(
     if file.content_type not in ["image/jpeg", "image/png", "image/jpg"]:
         exceptions.raise_bad_request_exception("Only JPEG and PNG images are allowed")
 
+    # Enforce 5 MB size limit
+    MAX_IMAGE_SIZE = 5 * 1024 * 1024
+    contents = file.file.read()
+    if len(contents) > MAX_IMAGE_SIZE:
+        exceptions.raise_bad_request_exception("Company logo must be smaller than 5 MB")
+
     # Build file path
     file_name = f"company_pic_{current_user.id}.{file.content_type.split('/')[1]}"
-    file_path = os.path.join("uploads", file_name)
+    file_dir = os.path.join("uploads", "companies")
+    os.makedirs(file_dir, exist_ok=True)
+    file_path = os.path.join(file_dir, file_name)
 
     # Save file locally
     with open(file_path, "wb") as buffer:
-        shutil.copyfileobj(file.file, buffer)
+        buffer.write(contents)
 
     # Build URL
-    file_url = f"http://127.0.0.1:8000/uploads/{file_name}"
+    file_url = f"http://127.0.0.1:8000/uploads/companies/{file_name}"
 
     # Update company profile
     company.profile_picture = file_url

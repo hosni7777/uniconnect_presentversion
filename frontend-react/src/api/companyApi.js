@@ -21,3 +21,4 @@ export const searchStudents          = (name, page=1) => api.get('/company/searc
 export const searchCompanies         = (name, page=1) => api.get('/company/search/companies', { params: { name, page } });
 export const getStudentById          = (id) => api.get(`/company/students/${id}`);
 export const getCompanyById          = (id)           => api.get(`/company/${id}`);
+export const getCompanyOpportunitiesById = (companyId, page=1, limit=50) => api.get(`/company/${companyId}/opportunities`, { params: { page, limit } });

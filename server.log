@@ -1,0 +1,44 @@
+INFO:     Started server process [3012]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8000 (Press CTRL+C to quit)
+[scraper_scheduler] Scraper scheduled — runs every 2 days from now.
+INFO:     127.0.0.1:63275 - "GET / HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59641 - "GET /company/opportunities/1/applicants?page=1 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59641 - "GET /company/students/1 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49670 - "GET /auth/me HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49670 - "GET /auth/me HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49670 - "OPTIONS /students/profile HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49670 - "GET /students/profile HTTP/1.1" 403 Forbidden
+INFO:     127.0.0.1:49670 - "OPTIONS /opportunities/feed HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49670 - "OPTIONS /opportunities/feed HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49670 - "GET /opportunities/feed HTTP/1.1" 403 Forbidden
+INFO:     127.0.0.1:49670 - "GET /opportunities/feed HTTP/1.1" 403 Forbidden
+INFO:     127.0.0.1:49670 - "OPTIONS /learning/fields HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54226 - "OPTIONS /learning/my-paths HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50875 - "OPTIONS /learning/fields HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58055 - "OPTIONS /learning/my-paths HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49670 - "GET /learning/fields HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54226 - "GET /learning/my-paths HTTP/1.1" 403 Forbidden
+INFO:     127.0.0.1:49670 - "GET /learning/fields HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54226 - "GET /learning/my-paths HTTP/1.1" 403 Forbidden
+INFO:     127.0.0.1:54226 - "OPTIONS /applications/my HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49670 - "OPTIONS /applications/my HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49670 - "GET /applications/my HTTP/1.1" 403 Forbidden
+INFO:     127.0.0.1:49670 - "GET /applications/my HTTP/1.1" 403 Forbidden
+INFO:     127.0.0.1:49670 - "GET /opportunities/feed HTTP/1.1" 403 Forbidden
+INFO:     127.0.0.1:49670 - "GET /opportunities/feed HTTP/1.1" 403 Forbidden
+INFO:     127.0.0.1:60706 - "POST /auth/login HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60706 - "GET /auth/me HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60706 - "GET /auth/me HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60706 - "GET /students/profile HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51744 - "GET /uploads/students/student_pic_1.jpeg HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:60706 - "GET /opportunities/feed HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60706 - "GET /opportunities/feed HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51112 - "OPTIONS /chat/ HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51112 - "POST /chat/ HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53302 - "GET /students/profile HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53302 - "GET /students/profile HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51187 - "OPTIONS /students/profile HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51187 - "PATCH /students/profile HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51187 - "GET /students/profile HTTP/1.1" 200 OK

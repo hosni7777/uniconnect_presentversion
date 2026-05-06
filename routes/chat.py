@@ -6,13 +6,12 @@ from pydantic import BaseModel
 from groq import Groq
 from dotenv import load_dotenv
 from datetime import datetime, timedelta
-from slowapi import Limiter
-from slowapi.util import get_remote_address
 import os
 
 import models
 from database import get_db
 from auth import get_current_user
+from limiter import limiter
 
 load_dotenv()
 
@@ -25,7 +24,6 @@ db_dependency = Annotated[Session, Depends(get_db)]
 current_user_dependency = Annotated[models.User, Depends(get_current_user)]
 
 client = Groq(api_key=os.getenv("GROQ_API_KEY"))
-limiter = Limiter(key_func=get_remote_address)
 
 IRIS_REST_MESSAGE = (
     "Hi! I'm Iris 💤 I've had a lot of conversations today and I need a little rest. "
@@ -61,6 +59,7 @@ class ChatRequest(BaseModel):
 # ── Routes ───────────────────────────────────────────────────────────────────
 
 @router.post("/")
+@limiter.limit("20/minute")
 def chat(
     request: Request,
     chat_request: ChatRequest,

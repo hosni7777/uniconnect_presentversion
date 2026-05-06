@@ -1,5 +1,5 @@
 from typing import Annotated
-from fastapi import APIRouter, Depends, UploadFile, File
+from fastapi import APIRouter, Depends, UploadFile, File, Request
 from sqlalchemy.orm import Session
 import shutil
 import os
@@ -9,6 +9,7 @@ import exceptions
 from database import get_db
 from auth import get_current_user
 import schemas
+from limiter import limiter
 
 router = APIRouter(
     prefix="/cv",
@@ -23,7 +24,9 @@ UPLOAD_DIR = "uploads"
 
 # ---------------- UPLOAD CV ----------------
 @router.post("/upload", response_model=schemas.CVRead)
+@limiter.limit("10/minute")
 def upload_cv(
+    request: Request,
     db: db_dependency,
     current_user: current_user_dependency,
     file: UploadFile = File(...)
@@ -44,13 +47,19 @@ def upload_cv(
     if file.content_type != "application/pdf":
         exceptions.raise_bad_request_exception("Only PDF files are allowed")
 
+    # Enforce 10 MB size limit
+    MAX_PDF_SIZE = 10 * 1024 * 1024
+    contents = file.file.read()
+    if len(contents) > MAX_PDF_SIZE:
+        exceptions.raise_bad_request_exception("CV must be smaller than 10 MB")
+
     # Build file path
     file_name = f"cv_{current_user.id}.pdf"
     file_path = os.path.join(UPLOAD_DIR, file_name)
 
     # Save file locally
     with open(file_path, "wb") as buffer:
-        shutil.copyfileobj(file.file, buffer)
+        buffer.write(contents)
 
     # Build URL
     file_url = f"http://127.0.0.1:8000/uploads/{file_name}"

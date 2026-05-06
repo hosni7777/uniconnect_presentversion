@@ -1,6 +1,6 @@
 from typing import Annotated, Optional
-from fastapi import APIRouter, Depends
-from sqlalchemy.orm import Session
+from fastapi import APIRouter, Depends, Request
+from sqlalchemy.orm import Session, joinedload
 from pydantic import BaseModel
 
 import schemas
@@ -8,6 +8,7 @@ import models
 import exceptions
 from database import get_db
 from auth import get_current_user
+from limiter import limiter
 
 router = APIRouter(
     prefix="/applications",
@@ -25,7 +26,9 @@ class ApplyRequest(BaseModel):
 
 #  APPLY TO OPPORTUNITY
 @router.post("/")
+@limiter.limit("15/minute")
 def apply_to_opportunity(
+    request: Request,
     application_data: ApplyRequest,
     db: db_dependency,
     current_user: current_user_dependency
@@ -83,24 +86,86 @@ def apply_to_opportunity(
     }
 
 
-# GET MY APPLICATIONS (STUDENT) 
-@router.get("/my", response_model=list[schemas.ApplicationRead])
+# GET MY APPLICATIONS (STUDENT)
+@router.get("/my")
 def get_my_applications(
     db: db_dependency,
     current_user: current_user_dependency,
     page: int = 1,
     limit: int = 10
 ):
-    """
-    Get all applications submitted by the authenticated student.
-    Shows only application data without student's own profile.
-    """
     if current_user.role != "student":
         exceptions.raise_forbidden_exception("Only students can view their applications")
 
     skip = (page - 1) * limit
-    applications = db.query(models.Application).filter(
-        models.Application.student_id == current_user.id
-    ).offset(skip).limit(limit).all()
+    applications = (
+        db.query(models.Application)
+        .options(
+            joinedload(models.Application.opportunity).joinedload(models.Opportunity.company)
+        )
+        .filter(models.Application.student_id == current_user.id)
+        .order_by(models.Application.applied_at.desc())
+        .offset(skip)
+        .limit(limit)
+        .all()
+    )
 
-    return applications
+    result = []
+    for app in applications:
+        item = {
+            "id": app.id,
+            "opportunity_id": app.opportunity_id,
+            "status": app.status or "pending",
+            "cover_letter": app.cover_letter,
+            "applied_at": app.applied_at.isoformat() if app.applied_at else None,
+            "opportunity": None,
+        }
+        if app.opportunity:
+            opp = app.opportunity
+            company_info = None
+            if opp.company:
+                company_info = {
+                    "id": opp.company.id,
+                    "company_name": opp.company.company_name,
+                    "profile_picture": opp.company.profile_picture,
+                }
+            else:
+                # Opportunity exists but company was deleted or not linked — treat as platform
+                company_info = {"id": None, "company_name": "Platform / Admin", "profile_picture": None}
+
+            item["opportunity"] = {
+                "id": opp.id,
+                "title": opp.title,
+                "description": opp.description,
+                "type": opp.type,
+                "field": opp.field,
+                "salary_min": opp.salary_min,
+                "salary_max": opp.salary_max,
+                "application_url": opp.application_url,
+                "created_at": opp.created_at.isoformat() if opp.created_at else None,
+                "company": company_info,
+            }
+        else:
+            # Not in opportunities table — check platform_opportunities (admin-posted)
+            platform_opp = db.query(models.PlatformOpportunity).filter(
+                models.PlatformOpportunity.id == app.opportunity_id
+            ).first()
+            if platform_opp:
+                item["opportunity"] = {
+                    "id": platform_opp.id,
+                    "title": platform_opp.title,
+                    "description": platform_opp.description,
+                    "type": platform_opp.type,
+                    "field": platform_opp.field,
+                    "salary_min": platform_opp.salary_min,
+                    "salary_max": platform_opp.salary_max,
+                    "application_url": platform_opp.application_url,
+                    "created_at": platform_opp.created_at.isoformat() if platform_opp.created_at else None,
+                    "company": {
+                        "id": None,
+                        "company_name": platform_opp.company_name or "Platform",
+                        "profile_picture": None,
+                    },
+                }
+        result.append(item)
+    return result

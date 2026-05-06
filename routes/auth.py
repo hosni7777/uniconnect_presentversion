@@ -1,18 +1,24 @@
 from typing import Annotated
-from fastapi import APIRouter, Depends, BackgroundTasks
+from fastapi import APIRouter, Depends, BackgroundTasks, Request
+from fastapi.responses import RedirectResponse
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
 from datetime import timedelta, datetime
+import os
+
+FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:5173")
 
 import jwt
 from jwt import PyJWTError
 
 import schemas
 import auth
+from schemas import ChangePasswordRequest, ResetPasswordRequest, ForgotPasswordRequest
 from database import get_db
 import exceptions
 from models import User
 from email_utils import send_verification_email, send_password_reset_email
+from limiter import limiter
 
 router = APIRouter(
     prefix="/auth",
@@ -38,9 +44,11 @@ def decode_email_token(token: str) -> str:
 
 # LOGIN
 @router.post("/login", response_model=schemas.Token)
+@limiter.limit("10/minute")
 def login(
-    form_data: Annotated[OAuth2PasswordRequestForm, Depends()],#username=<string>  expected input form from 
-    db: db_dependency                                          #password=<string>         OAuth2PasswordRequestForm
+    request: Request,
+    form_data: Annotated[OAuth2PasswordRequestForm, Depends()],
+    db: db_dependency
 ):
     """
     Login endpoint.
@@ -67,7 +75,9 @@ def login(
 
 # SIGNUP
 @router.post("/signup", response_model=schemas.Token)
+@limiter.limit("5/minute")
 def signup(
+    request: Request,
     user_data: schemas.UserCreate,
     background_tasks: BackgroundTasks,
     db: db_dependency
@@ -111,21 +121,6 @@ def signup(
 
     return {"access_token": access_token, "token_type": "bearer"}
 
-# RESEND VERIFICATION
-@router.post("/resend-verification")
-def resend_verification(
-    current_user: Annotated[User, Depends(auth.get_current_user)],
-    background_tasks: BackgroundTasks
-):
-    """
-    Resend the verification email to the current user.
-    """
-    if current_user.is_verified:
-        return {"msg": "Already verified"}
-    
-    token = create_email_token(current_user.email)
-    background_tasks.add_task(send_verification_email, current_user.email, token)
-    return {"msg": "Verification email resent"}
 
 # REFRESH TOKEN
 @router.post("/refresh", response_model=schemas.Token)
@@ -148,44 +143,49 @@ def refresh_token(current_user: Annotated[User, Depends(auth.get_current_user)])
 @router.get("/verify-email")
 async def verify_email(token: str, db: db_dependency):
     """
-    Verify user email using token sent to their email.
+    Verify user email using token sent to their email, then redirect to login.
     """
-    email = decode_email_token(token)
+    try:
+        email = decode_email_token(token)
+    except Exception:
+        return RedirectResponse(f"{FRONTEND_URL}/login?verified=error")
 
     user = db.query(User).filter(User.email == email).first()
     if not user:
-        exceptions.raise_not_found_exception("User not found")
+        return RedirectResponse(f"{FRONTEND_URL}/login?verified=error")
 
     if user.is_verified:
-        return {"message": "Email already verified"}
+        return RedirectResponse(f"{FRONTEND_URL}/login?verified=already")
 
     user.is_verified = True
     db.commit()
-    return {"message": "Email verified successfully"}
+    return RedirectResponse(f"{FRONTEND_URL}/login?verified=true")
 
 
 # FORGOT PASSWORD
 @router.post("/forgot-password")
+@limiter.limit("3/minute")
 async def forgot_password(
-    email: str,
+    request: Request,
+    body: ForgotPasswordRequest,
     background_tasks: BackgroundTasks,
     db: db_dependency
 ):
-    """
-    Send password reset email.
-    """
-    user = db.query(User).filter(User.email == email).first()
+    """Send password reset email."""
+    user = db.query(User).filter(User.email == body.email).first()
     if not user:
-        exceptions.raise_not_found_exception("User not found")
+        # Return success regardless to prevent email enumeration
+        return {"message": "If that email exists, a reset link has been sent"}
 
     token = create_email_token(user.email)
     background_tasks.add_task(send_password_reset_email, user.email, token)
-
-    return {"message": "Password reset email sent"}
+    return {"message": "If that email exists, a reset link has been sent"}
 
 # RESEND VERIFICATION EMAIL
 @router.post("/resend-verification")
+@limiter.limit("3/minute")
 async def resend_verification_email(
+    request: Request,
     background_tasks: BackgroundTasks,
     db: db_dependency,
     current_user: Annotated[User, Depends(auth.get_current_user)]
@@ -204,23 +204,21 @@ async def resend_verification_email(
 
 # RESET PASSWORD
 @router.post("/reset-password")
+@limiter.limit("5/minute")
 async def reset_password(
-    token: str,
-    new_password: str,
+    request: Request,
+    body: ResetPasswordRequest,
     db: db_dependency
 ):
-    """
-    Reset password using token from email.
-    """
-    email = decode_email_token(token)
+    """Reset password using token from email."""
+    email = decode_email_token(body.token)
 
     user = db.query(User).filter(User.email == email).first()
     if not user:
         exceptions.raise_not_found_exception("User not found")
 
-    user.password_hash = auth.get_password_hash(new_password)
+    user.password_hash = auth.get_password_hash(body.new_password)
     db.commit()
-
     return {"message": "Password reset successfully"}
 
 
@@ -233,19 +231,17 @@ def read_current_user(current_user: Annotated[User, Depends(auth.get_current_use
 
 # CHANGE PASSWORD
 @router.post("/change-password")
+@limiter.limit("5/minute")
 async def change_password(
-    current_password: str,
-    new_password: str,
+    request: Request,
+    body: ChangePasswordRequest,
     db: db_dependency,
     current_user: Annotated[User, Depends(auth.get_current_user)]
 ):
-    """
-    Change password for the currently authenticated user.
-    """
-    if not auth.verify_password(current_password, current_user.password_hash):
+    """Change password for the currently authenticated user."""
+    if not auth.verify_password(body.current_password, current_user.password_hash):
         exceptions.raise_unauthorized_exception("Incorrect current password")
-    
-    current_user.password_hash = auth.get_password_hash(new_password)
+
+    current_user.password_hash = auth.get_password_hash(body.new_password)
     db.commit()
-    
     return {"message": "Password changed successfully"}

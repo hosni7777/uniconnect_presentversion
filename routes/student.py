@@ -1,4 +1,4 @@
-from fastapi import UploadFile, File
+from fastapi import UploadFile, File, Request
 import shutil
 import os
 from typing import Annotated
@@ -10,6 +10,7 @@ import models
 import exceptions
 from database import get_db
 from auth import get_current_user
+from limiter import limiter
 
 router = APIRouter(
     prefix="/students",
@@ -151,6 +152,10 @@ def get_student_by_id(
     db: db_dependency,
     current_user: current_user_dependency
 ):
+    # Students may only view their own profile
+    if current_user.role == "student" and current_user.id != student_id:
+        exceptions.raise_forbidden_exception("Access denied")
+
     student = db.query(models.Student).filter(models.Student.id == student_id).first()
     if not student:
         exceptions.raise_not_found_exception("Student not found")
@@ -161,7 +166,9 @@ def get_student_by_id(
 
 # UPLOAD PROFILE PICTURE
 @router.post("/profile/picture", response_model=schemas.StudentRead)
+@limiter.limit("10/minute")
 def upload_student_profile_picture(
+    request: Request,
     db: db_dependency,
     current_user: current_user_dependency,
     file: UploadFile = File(...)
@@ -181,16 +188,24 @@ def upload_student_profile_picture(
     if file.content_type not in ["image/jpeg", "image/png", "image/jpg"]:
         exceptions.raise_bad_request_exception("Only JPEG and PNG images are allowed")
 
+    # Enforce 5 MB size limit
+    MAX_IMAGE_SIZE = 5 * 1024 * 1024
+    contents = file.file.read()
+    if len(contents) > MAX_IMAGE_SIZE:
+        exceptions.raise_bad_request_exception("Profile photo must be smaller than 5 MB")
+
     # Build file path
     file_name = f"student_pic_{current_user.id}.{file.content_type.split('/')[1]}"
-    file_path = os.path.join("uploads", file_name)
+    file_dir = os.path.join("uploads", "students")
+    os.makedirs(file_dir, exist_ok=True)
+    file_path = os.path.join(file_dir, file_name)
 
     # Save file locally
     with open(file_path, "wb") as buffer:
-        shutil.copyfileobj(file.file, buffer)
+        buffer.write(contents)
 
     # Build URL
-    file_url = f"http://127.0.0.1:8000/uploads/{file_name}"
+    file_url = f"http://127.0.0.1:8000/uploads/students/{file_name}"
 
     # Update student profile
     student.profile_picture = file_url

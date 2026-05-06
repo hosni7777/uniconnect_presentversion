@@ -1,6 +1,7 @@
 from typing import Annotated
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from sqlalchemy.orm import Session
+from limiter import limiter
 from dotenv import load_dotenv
 import os
 import asyncio
@@ -79,13 +80,17 @@ def stop_scraper_task(current_user: current_user_dependency):
 
 # ── CREATE ADMIN ──────────────────────────────────────────────────────
 @router.post("/create-admin")
+@limiter.limit("3/hour")
 def create_admin(
+    request: Request,
     secret: str,
     user_data: schemas.AdminCreate,
     db: db_dependency
 ):
     """Create an admin account using a secret key."""
-    if secret != os.getenv("ADMIN_CREATE_SECRET"):
+    import hmac
+    expected = os.getenv("ADMIN_CREATE_SECRET", "")
+    if not expected or not hmac.compare_digest(secret, expected):
         exceptions.raise_forbidden_exception("Invalid secret")
 
     if db.query(models.User).filter(
@@ -158,32 +163,202 @@ def reject_company(
     return company
 
 
-# ── GET ALL COMPANIES ─────────────────────────────────────────────────
+# ── GET COMPANY COUNT ─────────────────────────────────────────────────
+@router.get("/companies/count")
+def get_companies_count(
+    db: db_dependency,
+    current_user: current_user_dependency,
+    search: str = None,
+    field: str = None,
+    is_approved: bool = None
+):
+    """Get total count of companies with optional filtering."""
+    require_admin(current_user)
+
+    query = db.query(models.Company)
+
+    if search:
+        query = query.filter(models.Company.company_name.ilike(f"%{search}%"))
+    if field:
+        query = query.filter(models.Company.field_of_work.ilike(f"%{field}%"))
+    if is_approved is not None:
+        query = query.filter(models.Company.is_approved == is_approved)
+
+    return {"count": query.count()}
+
+
+# ── GET ALL COMPANIES WITH FILTERS ───────────────────────────────────────────────
 @router.get("/companies", response_model=list[schemas.CompanyRead])
 def get_all_companies(
     db: db_dependency,
     current_user: current_user_dependency,
     page: int = 1,
-    limit: int = 10
+    limit: int = 10,
+    search: str = None,
+    field: str = None,
+    is_approved: bool = None
 ):
-    """Get all companies."""
+    """Get all companies with optional filtering by name, field, and approval status."""
     require_admin(current_user)
     skip = (page - 1) * limit
-    return db.query(models.Company).offset(skip).limit(limit).all()
+
+    query = db.query(models.Company)
+
+    if search:
+        query = query.filter(models.Company.company_name.ilike(f"%{search}%"))
+    if field:
+        query = query.filter(models.Company.field_of_work.ilike(f"%{field}%"))
+    if is_approved is not None:
+        query = query.filter(models.Company.is_approved == is_approved)
+
+    return query.offset(skip).limit(limit).all()
 
 
-# ── GET ALL STUDENTS ──────────────────────────────────────────────────
+# ── CREATE COMPANY ────────────────────────────────────────────────────
+@router.post("/companies", response_model=schemas.CompanyRead)
+def admin_create_company(
+    company_data: schemas.CompanyCreate,
+    db: db_dependency,
+    current_user: current_user_dependency
+):
+    """Admin creates a new company account."""
+    require_admin(current_user)
+
+    if db.query(models.Company).filter(models.Company.id == current_user.id).first():
+        exceptions.raise_conflict_exception("Company already exists")
+
+    company = models.Company(**company_data.model_dump())
+    db.add(company)
+    db.commit()
+    db.refresh(company)
+    return company
+
+
+# ── UPDATE COMPANY ────────────────────────────────────────────────────
+@router.patch("/companies/{company_id}", response_model=schemas.CompanyRead)
+def admin_update_company(
+    company_id: int,
+    company_data: schemas.CompanyUpdate,
+    db: db_dependency,
+    current_user: current_user_dependency
+):
+    """Admin updates a company (approval status, details, etc.)."""
+    require_admin(current_user)
+
+    company = db.query(models.Company).filter(models.Company.id == company_id).first()
+    if not company:
+        exceptions.raise_not_found_exception("Company not found")
+
+    for key, value in company_data.model_dump(exclude_none=True).items():
+        setattr(company, key, value)
+
+    db.commit()
+    db.refresh(company)
+    return company
+
+
+# ── DELETE COMPANY ────────────────────────────────────────────────────
+@router.delete("/companies/{company_id}", status_code=204)
+def admin_delete_company(
+    company_id: int,
+    db: db_dependency,
+    current_user: current_user_dependency
+):
+    """Admin deletes a company."""
+    require_admin(current_user)
+
+    company = db.query(models.Company).filter(models.Company.id == company_id).first()
+    if not company:
+        exceptions.raise_not_found_exception("Company not found")
+
+    db.delete(company)
+    db.commit()
+
+
+# ── GET STUDENT COUNT ─────────────────────────────────────────────────
+@router.get("/students/count")
+def get_students_count(
+    db: db_dependency,
+    current_user: current_user_dependency,
+    search: str = None,
+    field: str = None
+):
+    """Get total count of students with optional filtering."""
+    require_admin(current_user)
+
+    query = db.query(models.Student)
+
+    if search:
+        query = query.filter(models.Student.full_name.ilike(f"%{search}%"))
+    if field:
+        query = query.filter(models.Student.field_of_study.ilike(f"%{field}%"))
+
+    return {"count": query.count()}
+
+
+# ── GET ALL STUDENTS WITH FILTERS ────────────────────────────────────────────────
 @router.get("/students", response_model=list[schemas.StudentRead])
 def get_all_students(
     db: db_dependency,
     current_user: current_user_dependency,
     page: int = 1,
-    limit: int = 10
+    limit: int = 10,
+    search: str = None,
+    field: str = None
 ):
-    """Get all students."""
+    """Get all students with optional filtering by name and field of study."""
     require_admin(current_user)
     skip = (page - 1) * limit
-    return db.query(models.Student).offset(skip).limit(limit).all()
+
+    query = db.query(models.Student)
+
+    if search:
+        query = query.filter(models.Student.full_name.ilike(f"%{search}%"))
+    if field:
+        query = query.filter(models.Student.field_of_study.ilike(f"%{field}%"))
+
+    return query.offset(skip).limit(limit).all()
+
+
+# ── UPDATE STUDENT ────────────────────────────────────────────────────
+@router.patch("/students/{student_id}", response_model=schemas.StudentRead)
+def admin_update_student(
+    student_id: int,
+    student_data: schemas.StudentUpdate,
+    db: db_dependency,
+    current_user: current_user_dependency
+):
+    """Admin updates a student profile."""
+    require_admin(current_user)
+
+    student = db.query(models.Student).filter(models.Student.id == student_id).first()
+    if not student:
+        exceptions.raise_not_found_exception("Student not found")
+
+    for key, value in student_data.model_dump(exclude_none=True).items():
+        setattr(student, key, value)
+
+    db.commit()
+    db.refresh(student)
+    return student
+
+
+# ── DELETE STUDENT ────────────────────────────────────────────────────
+@router.delete("/students/{student_id}", status_code=204)
+def admin_delete_student(
+    student_id: int,
+    db: db_dependency,
+    current_user: current_user_dependency
+):
+    """Admin deletes a student."""
+    require_admin(current_user)
+
+    student = db.query(models.Student).filter(models.Student.id == student_id).first()
+    if not student:
+        exceptions.raise_not_found_exception("Student not found")
+
+    db.delete(student)
+    db.commit()
 
 
 # ── POST PLATFORM OPPORTUNITY ─────────────────────────────────────────

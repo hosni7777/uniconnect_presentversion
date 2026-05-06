@@ -9,10 +9,21 @@ export const adminApi = {
   getPendingCompanies: () => api.get('/admin/companies/pending'),
   approveCompany: (companyId) => api.patch(`/admin/companies/${companyId}/approve`),
   rejectCompany: (companyId) => api.patch(`/admin/companies/${companyId}/reject`),
-  getAllCompanies: (page = 1, limit = 10) => api.get('/admin/companies', { params: { page, limit } }),
+  getAllCompanies: (page = 1, limit = 10, search = null, field = null, isApproved = null) =>
+    api.get('/admin/companies', { params: { page, limit, search, field, is_approved: isApproved } }),
+  getCompaniesCount: (search = null, field = null, isApproved = null) =>
+    api.get('/admin/companies/count', { params: { search, field, is_approved: isApproved } }),
+  createCompany: (data) => api.post('/admin/companies', data),
+  updateCompany: (companyId, data) => api.patch(`/admin/companies/${companyId}`, data),
+  deleteCompany: (companyId) => api.delete(`/admin/companies/${companyId}`),
 
   // Students
-  getAllStudents: (page = 1, limit = 10) => api.get('/admin/students', { params: { page, limit } }),
+  getAllStudents: (page = 1, limit = 10, search = null, field = null) =>
+    api.get('/admin/students', { params: { page, limit, search, field } }),
+  getStudentsCount: (search = null, field = null) =>
+    api.get('/admin/students/count', { params: { search, field } }),
+  updateStudent: (studentId, data) => api.patch(`/admin/students/${studentId}`, data),
+  deleteStudent: (studentId) => api.delete(`/admin/students/${studentId}`),
 
   // Users
   getAllUsers: (page = 1, limit = 10) => api.get('/admin/users', { params: { page, limit } }),
